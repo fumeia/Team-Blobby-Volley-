@@ -28,6 +28,7 @@ class InputManager;
 class IUserConfigReader;
 class IMGUI;
 class RenderManager;
+#include "Ambience.h"
 struct SDL_Window;
 
 class BlobbyApp {
@@ -43,6 +44,9 @@ class BlobbyApp {
 
 		/// get the sound manager
 		SoundManager& getSoundManager() const;
+
+		/// the ambience (the beach, the crowd): goes on across the states
+		Ambience& getAmbience() const;
 
 		/// get the input manager
 		InputManager& getInputManager() const;
@@ -70,6 +74,7 @@ class BlobbyApp {
 		std::unique_ptr<State> mStateToSwitchTo;
 
 		std::unique_ptr<SoundManager> mSoundManager;
+		std::unique_ptr<Ambience> mAmbience;
 		std::unique_ptr<IMGUI> mIMGUI;
 		std::unique_ptr<InputManager> mInputMgr;
 		std::unique_ptr<RenderManager> mRenderMgr;

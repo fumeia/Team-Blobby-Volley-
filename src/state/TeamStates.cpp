@@ -14,6 +14,7 @@
 #include "MatchSettings.h"
 #include "RenderManager.h"
 #include "SoundManager.h"
+#include "Ambience.h"
 #include "UserConfig.h"
 #include "PlayerIdentity.h"
 #include "InputDevice.h"
@@ -26,6 +27,7 @@
 #include "state/NetworkSearchState.h"
 #include "NetworkMessage.h"
 #include "FileSystem.h"
+#include "GameLogic.h"
 #include <cstring>
 
 namespace
@@ -76,6 +78,7 @@ namespace
 			v.blobPowerState[i] = st.blob[i].power;
 			v.blobVel[i] = st.blob[i].vel;
 		}
+		v.hitstop = st.hitstop;
 		return v;
 	}
 
@@ -91,11 +94,24 @@ namespace
 	/// a team match on the screen (online and local games): the court with the blobs' labels and dash trails
 	/// (recent positions of each dashing blob, kept in trail), and the score of scored (online: the confirmed state)
 	void drawTeamMatch(IMGUI& imgui, RenderManager& rm, const team::State& st, const team::State& scored, const team::Settings& set,
-		const std::vector<Color>& colors, const std::vector<std::string>& labels, std::vector<Vector2> (&trail)[4])
+		const std::vector<Color>& colors, const std::vector<std::string>& labels, const std::vector<bool>& bots,
+		std::vector<Vector2> (&trail)[4], const PointShow* points = nullptr)
 	{
 		CourtView view = viewOf(st, set.width, colors, set.power);
+		if (points)
+			points->into(view);
 		for (int i = 0; i < view.blobs && i < (int)labels.size(); ++i)
 			view.label[i] = labels[i];
+		// whose serve it is, while the ball hangs: only for a player with a bot for a teammate (the bot goes for the
+		// ball only on its turn); two players may both serve, and a lone blob or two bots need no telling
+		int serving[2] = {0, 0};   // the serving side's players, bots
+		for (int i = 0; i < st.slots && i < (int)bots.size(); ++i)
+			if (st.blob[i].side == st.servingSide)
+				++serving[bots[i] ? 1 : 0];
+		if (st.ballValid && !st.running && st.winner < 0 && serving[0] == 1 && serving[1] == 1)
+			for (int i = 0, n = 0; i < view.blobs; ++i)
+				if (st.blob[i].side == st.servingSide && n++ == st.server[st.servingSide] && i < (int)labels.size())
+					view.label[i] = labels[i].empty() ? "SERVE" : "SERVE: " + labels[i];
 		for (int i = 0; i < st.slots && i < 4; ++i)
 		{
 			auto& t = trail[i];
@@ -112,11 +128,30 @@ namespace
 		rm.drawCourt(view);
 
 		imgui.doOverlay(imgui.getNextId(), Vector2(320, 4), Vector2(480, 50), Color(0, 0, 0), 0.45);
+		// a point: its side of the score flashes in the scorers' colour
+		for (int s = 0; points && s < 2; ++s)
+			if (points->flash(s) > 0)
+				imgui.doOverlay(imgui.getNextId(), Vector2(s ? 400 : 320, 4), Vector2(s ? 480 : 400, 50), points->color(s),
+					0.75f * points->flash(s));
 		imgui.doText(imgui.getNextId(), Vector2(390, 9), std::to_string(scored.score[0]), TF_ALIGN_RIGHT);
 		imgui.doText(imgui.getNextId(), Vector2(400, 9), ":", TF_ALIGN_CENTER);
 		imgui.doText(imgui.getNextId(), Vector2(410, 9), std::to_string(scored.score[1]));
 		imgui.doOverlay(imgui.getNextId(), scored.servingSide == team::SIDE_LEFT ? Vector2(330, 16) : Vector2(460, 16),
 			scored.servingSide == team::SIDE_LEFT ? Vector2(340, 26) : Vector2(470, 26), Color(255, 214, 90), 1.0);
+	}
+
+	/// what the finale's stage says: mySide the side of this device's player (-1: watching, or players on both sides)
+	std::string winHeadline(const std::vector<Finale::Player>& players, int winner, int mySide)
+	{
+		std::vector<const Finale::Player*> won;
+		for (const auto& p : players)
+			if (p.side == winner)
+				won.push_back(&p);
+		if (mySide == winner)
+			return won.size() > 1 ? "YOUR TEAM WINS" : "YOU WIN";
+		if (won.size() == 1 && !won[0]->name.empty())
+			return won[0]->name + " WINS";
+		return winner == team::SIDE_LEFT ? "LEFT TEAM WINS" : "RIGHT TEAM WINS";
 	}
 
 	/// a team player's input from its controls, and from b's too if given (keyboard: the other key set works as well).
@@ -387,6 +422,95 @@ RulesState::RulesState()
 	mRuleSets = ruleSets(mRuleSet);
 }
 
+namespace
+{
+	std::vector<std::string> wrapText(const std::string& text, int n);   // below, with the other UI helpers
+}
+
+std::vector<RuleChoice> ruleChoices(const std::vector<std::string>& files)
+{
+	std::vector<RuleChoice> out;
+	for (const std::string& f : files)
+	{
+		RuleChoice c;
+		c.name = ruleSetName(f);
+		auto logic = createGameLogic(f + ".lua", 15);
+		c.author = logic->getAuthor();
+		c.about = logic->getDescription();
+		out.push_back(c);
+	}
+	return out;
+}
+
+std::string ruleAboutByTitle(const std::string& title)
+{
+	for (const std::string& f : FileSystem::getSingleton().enumerateFiles("rules", ".lua", false))
+	{
+		auto logic = createGameLogic(f + ".lua", 15);
+		if (logic->getTitle() == title)
+			return logic->getDescription();
+	}
+	return {};
+}
+
+int drawRuleList(IMGUI& imgui, const std::vector<RuleChoice>& rules, int current, bool exit)
+{
+	imgui.doOverlay(imgui.getNextId(), Vector2(0, 0), Vector2(800, 600), Color(0, 0, 0), 0.6);
+	imgui.doText(imgui.getNextId(), Vector2(40, 16), "RULE SETS");
+	// on the left the names (a click picks one, the current one marked), on the right what the one under the
+	// mouse or selected does (else the current one's)
+	const int n = (int)rules.size();
+	const float top = 76, bottom = 520;
+	const float step = n > 0 ? std::min(48.f, (bottom - top) / n) : 48.f;
+	int picked = -1, shown = current;
+	for (int k = 0; k < n; ++k)
+	{
+		const int id = imgui.getNextId();
+		if (imgui.doButton(id, Vector2(40, top + k * step), rules[k].name, k == current ? TF_SELECTED : TF_NORMAL))
+			picked = k;
+		if (imgui.isActive(id))
+			shown = k;
+	}
+	if (shown >= 0 && shown < n)
+	{
+		const RuleChoice& r = rules[shown];
+		const float px = 420, pw = 350;
+		imgui.doOverlay(imgui.getNextId(), Vector2(px, top - 10), Vector2(px + pw, bottom), Color(0, 0, 0), 0.5);
+		// the name over it in the normal font if it fits, the author, then all of the description
+		const int chars = (int)((pw - 32) / FONT_WIDTH_SMALL);
+		float y = top + 6;
+		const bool bigName = r.name.size() * FONT_WIDTH_NORMAL <= pw - 32;
+		imgui.doText(imgui.getNextId(), Vector2(px + 16, y), r.name, bigName ? TF_NORMAL : TF_SMALL_FONT);
+		y += bigName ? 34 : 22;
+		if (!r.author.empty())
+		{
+			for (const std::string& l : wrapText("by " + r.author, chars))
+			{
+				imgui.doText(imgui.getNextId(), Vector2(px + 16, y), l, TF_SMALL_FONT);
+				y += 16;
+			}
+			y += 14;
+		}
+		if (shown == current)
+		{
+			imgui.doText(imgui.getNextId(), Vector2(px + 16, y), "IN USE", TF_SMALL_FONT);
+			y += 30;
+		}
+		for (const std::string& l : wrapText(r.about.empty() ? std::string("No description.") : r.about, chars))
+		{
+			if (y > bottom - 24)
+				break;
+			imgui.doText(imgui.getNextId(), Vector2(px + 16, y), l, TF_SMALL_FONT);
+			y += 18;
+		}
+	}
+	if (picked >= 0)
+		return picked;
+	if (imgui.doButton(imgui.getNextId(), Vector2(400, 556), "BACK", TF_ALIGN_CENTER) || exit)
+		return -2;
+	return -1;
+}
+
 void RulesState::step_impl()
 {
 	IMGUI& imgui = getIMGUI();
@@ -400,6 +524,18 @@ void RulesState::step_impl()
 		if (mEditor.drawDash(imgui, getInputMgr().exit()))
 		{
 			mDashView = false;
+			imgui.resetSelection();
+		}
+		return;
+	}
+	if (mRuleList)
+	{
+		const int r = drawRuleList(imgui, mRuleChoices, mRuleSet, getInputMgr().exit());
+		if (r != -1)
+		{
+			if (r >= 0)
+				mRuleSet = r;
+			mRuleList = false;
 			imgui.resetSelection();
 		}
 		return;
@@ -426,16 +562,30 @@ void RulesState::step_impl()
 	float y = 400;
 	const float step = 36;
 
-	// rule script of local 1 vs 1 games: arrow, NAME (click: next), arrow
+	// rule script of local 1 vs 1 games: arrow, NAME (click: the rule list), arrow
 	if (!mRuleSets.empty())
 	{
 		const int n = (int)mRuleSets.size();
 		imgui.doText(GEN_ID, Vector2(x, y), "RULE SET");
+		// the ?: every rule set with what it does
+		if (imgui.doButton(GEN_ID, Vector2(x + 8 * FONT_WIDTH_NORMAL + 24, y), "?"))
+		{
+			mRuleChoices = ruleChoices(mRuleSets);
+			mRuleList = true;
+			imgui.resetSelection();
+			return;
+		}
 		// the font has no < >: the arrow pictures
 		if (imgui.doImageButton(GEN_ID, Vector2(vx - 22, y + 12), Vector2(24, 24), "gfx/pfeil_links.bmp"))
 			mRuleSet = (mRuleSet + n - 1) % n;
+		// a click on the name: the list (the arrows step)
 		if (imgui.doButton(GEN_ID, Vector2(vx, y), ruleSetName(mRuleSets[mRuleSet])))
-			mRuleSet = (mRuleSet + 1) % n;
+		{
+			mRuleChoices = ruleChoices(mRuleSets);
+			mRuleList = true;
+			imgui.resetSelection();
+			return;
+		}
 		if (imgui.doImageButton(GEN_ID, Vector2(772, y + 12), Vector2(24, 24), "gfx/pfeil_rechts.bmp"))
 			mRuleSet = (mRuleSet + 1) % n;
 		y += step;
@@ -475,13 +625,15 @@ void RulesState::step_impl()
 namespace
 {
 	/// < TEXT > in a box of width w: -1 / +1 for the arrows, +1 for a click on the text, else 0
-	int uiStepper(IMGUI& imgui, float x, float y, float w, const std::string& text)
+	/// arrow, value, arrow: -1 or 1 for a step; valueHelp: a click on the value is UI_HELP instead of a step
+	const int UI_HELP = 2;
+	int uiStepper(IMGUI& imgui, float x, float y, float w, const std::string& text, bool valueHelp = false)
 	{
 		int d = 0;
 		if (imgui.doImageButton(imgui.getNextId(), Vector2(x + 11, y + 12), Vector2(22, 24), "gfx/pfeil_links.bmp", true))
 			d = -1;
 		if (imgui.doButton(imgui.getNextId(), Vector2(x + w / 2, y), text, TF_ALIGN_CENTER))
-			d = 1;
+			d = valueHelp ? UI_HELP : 1;
 		if (imgui.doImageButton(imgui.getNextId(), Vector2(x + w - 11, y + 12), Vector2(22, 24), "gfx/pfeil_rechts.bmp", true))
 			d = 1;
 		return d;
@@ -545,8 +697,8 @@ namespace
 		return t > MatchSettings::MAX_TOUCH_SETTING ? 0 : t;
 	}
 
-	const int POINTS[] = {5, 7, 10, 15, 21, 25};
-	const int POINTS_N = 6;
+	const int POINTS[] = {1, 2, 5, 7, 10, 15, 21, 25};
+	const int POINTS_N = 8;
 
 	/// points to win: through POINTS
 	int stepPoints(int points, int d)
@@ -719,17 +871,65 @@ team::Input TeamOnlineState::localInput()
 		mPrevTarget);
 }
 
+// the crowd (Ambience) for a team match's events; before: the state they came from (the ball's speed, who touched
+// it last)
+static void crowdOf(Ambience& crowd, const std::vector<team::Event>& events, const team::State& before)
+{
+	int last = before.lastTouch >= 0 && before.lastTouch < before.slots ? before.blob[before.lastTouch].side : -1;
+	bool point = false, won = false;
+	for (const auto& e : events)
+	{
+		if (e.type == team::Event::HIT && e.slot >= 0 && e.slot < before.slots)
+		{
+			const int side = before.blob[e.slot].side;
+			crowd.touch(before.ballVel.length(), last >= 0 && last != side);
+			last = side;
+		}
+		point = point || e.type == team::Event::POINT;
+		won = won || e.type == team::Event::WIN;
+	}
+	if (won)
+		crowd.win();
+	else if (point)
+		crowd.point();
+}
+
 void TeamOnlineState::playSounds()
 {
-	for (const auto& e : mClient->takeEvents())
+	getApp().getAmbience().inMatch();
+	const auto events = mClient->takeEvents();
+	for (const auto& e : events)
 	{
-		if (e.type == team::Event::HIT)
-			playSound(SoundManager::IMPACT, e.intensity + BALL_HIT_PLAYER_SOUND_VOLUME);
+		if (e.type == team::Event::HIT)   // heard where the ball is
+			getApp().getSoundManager().playSound(SoundManager::IMPACT, e.intensity + BALL_HIT_PLAYER_SOUND_VOLUME,
+				SoundManager::panOf(mClient->display().ballPos.x, mClient->settings().width));
+	}
+	crowdOf(getApp().getAmbience(), events, mCrowdBefore);
+	mCrowdBefore = mClient->display();
+	// the characters' powers, as drawn (predicted)
+	const team::State shown = mClient->display();
+	for (int i = 0; i < shown.slots; ++i)
+	{
+		const auto& b = shown.blob[i];
+		const int p = mClient->settings().power[i];
+		const float hover = team::powerHover(b.power, p, b.vel.y, b.pos.y < GROUND_PLANE_HEIGHT - 4);
+		mPowerSounds.step(i, b.power, p, i == mClient->mySeat(), hover, SoundManager::panOf(b.pos.x, mClient->settings().width),
+			PowerSounds::of(getApp().getSoundManager(), getApp().getAmbience()));
 	}
 	const auto& c = mClient->confirmed();
 	if (c.score[0] != mLastScore[0] || c.score[1] != mLastScore[1])
 	{
 		playSound(SoundManager::WHISTLE, ROUND_START_SOUND_VOLUME);
+		// the point made felt (the winning one is the finale's): for this player's side (watching: none)
+		const int scorer = c.score[1] > mLastScore[1] ? 1 : 0;
+		const bool fresh = c.score[0] + c.score[1] == mLastScore[0] + mLastScore[1] + 1;   // not a jump (joining late)
+		if (c.winner < 0 && fresh)
+		{
+			const int mine = mClient->spectating() || mClient->mySeat() < 0 ? -1 : mClient->side(mClient->mySeat());
+			mPoints.point(getApp().getSoundManager(), scorer, mine, mClient->display().ballPos,
+				c.squishGround > 0, mClient->settings().width,
+				TEAM_COLOR[scorer][0]);
+		}
 		mLastScore[0] = c.score[0];
 		mLastScore[1] = c.score[1];
 	}
@@ -751,6 +951,8 @@ void TeamOnlineState::step_impl()
 	mInputSide = -1;
 	mQuitAsked = false;
 	mIntroPlayed = false;     // the next match starts with the entrances again
+	mFinale = Finale();
+	mPowerSounds = PowerSounds();
 
 	imgui.doCursor();
 	imgui.doImage(GEN_ID, Vector2(400, 300), "background");
@@ -1105,6 +1307,110 @@ void MatchStage::label(IMGUI& imgui, const Setup& st, int seat, float cx, float 
 		imgui.doText(imgui.getNextId(), Vector2(cx, y + 78 + 13 * k), lines[k], TF_SMALL_FONT | TF_ALIGN_CENTER);
 }
 
+StageIdle stageIdle(int p, float t, int i, float settle)
+{
+	StageIdle id;
+	const float ph0 = t + i * 0.61f;
+	float breath = 0, lift = 0;
+	switch (p)
+	{
+		case team::POWER_KOLOSS:
+		{
+			// a heavy breath, in the chest: the top swells and rises, the feet stay
+			breath = 0.015f * std::sin(ph0 * 6.283f / 2.8f);
+			id.chest = 0.09f * std::sin(ph0 * 6.283f / 2.8f) * settle;
+			// the floor gives as it sinks into the breath (the low point is at 3/4 of the cycle)
+			const float cyc = ph0 / 2.8f - 0.68f;
+			id.crack = settle > 0.5f ? cyc - std::floor(cyc) : -1.f;
+			break;
+		}
+		case team::POWER_BLITZ:
+			breath = 0.03f * std::sin(ph0 * 6.283f / 1.2f);
+			id.dx = 0.9f * std::sin(t * 41 + i * 3) * std::sin(t * 2.3f + i);
+			break;
+		case team::POWER_SPRINGER:
+		{
+			// like a boxer: light quick hops on the toes, never quite the same height; the feet
+			// move only in the air: each hop a step to a new spot (or on the spot), planted on landing
+			const float period = 0.46f, air = 0.68f;
+			const float c = std::fmod(ph0, period) / period;
+			const float hop = std::floor(ph0 / period);
+			auto rnd = [&](float k, float salt) {
+				const float v = std::sin(k * 12.9898f + i * 78.233f + salt) * 43758.5453f;
+				return v - std::floor(v);
+			};
+			// not every beat a hop: a few, then a beat or two on the toes, then again
+			auto hops = [&](float k) { return rnd(k, 11.3f) < 0.6f; };
+			// where it stands after beat k: the spot of its last hop
+			auto spot = [&](float k) {
+				for (int back = 0; back < 8; ++back, k -= 1)
+					if (hops(k))
+						return rnd(k, 0) < 0.3f ? 0.f : (rnd(k, 3.1f) * 2 - 1) * 16;
+				return 0.f;
+			};
+			const float from = spot(hop - 1), to = spot(hop);
+			if (hops(hop) && c < air)
+			{
+				const float q = c / air;
+				lift = (8 + 6 * rnd(hop, 7.7f)) * std::sin(3.14159f * q);
+				breath = 0.04f * std::sin(3.14159f * q);
+				// travelling to the hop's spot, leaning into the step
+				const float e = q * q * (3 - 2 * q);
+				id.dx += (from + (to - from) * e) * settle;
+				id.tilt += (to - from) * 0.45f * std::sin(3.14159f * q) * settle;
+			}
+			else if (hops(hop))
+			{
+				// down on the toes, squashed, standing where it landed
+				breath = -0.1f * std::sin(3.14159f * (c - air) / (1 - air));
+				id.dx += to * settle;
+			}
+			else
+			{
+				// on the toes: a light knee bob, staying put
+				breath = -0.04f * std::sin(3.14159f * c) * std::sin(3.14159f * c);
+				id.dx += to * settle;
+			}
+			break;
+		}
+		default:
+			breath = 0.04f * std::sin(ph0 * 6.283f / 1.8f);
+	}
+	id.squash = 1 + breath * settle;
+	id.lift = lift * settle;
+	id.dx += 1.8f * std::sin(ph0 * 1.7f) * settle;
+	return id;
+}
+
+float neckCrack(unsigned me, float t)
+{
+	// over to one side and back, or over to one side, then the other, then back up
+	auto hash = [](unsigned a) {
+		a ^= a >> 16; a *= 0x7feb352du; a ^= a >> 15; a *= 0x846ca68bu; a ^= a >> 16;
+		return a;
+	};
+	auto rnd = [&](unsigned salt) { return (hash(salt) % 10000) / 10000.f; };
+	float start = -100, at = 2 + 6 * rnd(me);
+	unsigned n = 0;
+	while (at <= t)
+	{
+		start = at;
+		++n;
+		at += 9 + 11 * rnd(me + n * 7919u);
+	}
+	const float c = t - start;
+	auto ease = [](float a, float b, float x) {
+		const float f = std::max(0.f, std::min(1.f, (x - a) / (b - a)));
+		return f * f * (3 - 2 * f);
+	};
+	const unsigned variant = hash(me * 31u + n * 104729u);
+	const float first = variant & 1 ? -1.f : 1.f;
+	const float A = 6;
+	return variant % 3 == 0
+		? first * A * (ease(0.f, 0.35f, c) - ease(0.85f, 1.25f, c))                                 // one side
+		: first * A * (ease(0.f, 0.35f, c) - 2 * ease(0.8f, 1.25f, c) + ease(1.75f, 2.15f, c));   // both
+}
+
 MatchStage::Result MatchStage::draw(IMGUI& imgui, const Setup& st, const std::function<void(const std::string&, float)>& playSound)
 {
 	Result out;
@@ -1226,6 +1532,7 @@ MatchStage::Result MatchStage::draw(IMGUI& imgui, const Setup& st, const std::fu
 		mShowCount = st.countdown;
 	}
 	const float charge = counting ? std::min(1.f, (3 - st.countdown + std::min(1.f, t - mCountTime)) / 3.f) : 0.f;
+	mCountSeconds = counting ? 3 - st.countdown + std::min(1.f, t - mCountTime) : -1.f;
 	const bool pv = st.preview != nullptr;
 
 	// START pressed: the lineup turns into a scene. Black bars slide in, the controls slide out, the camera
@@ -1363,108 +1670,21 @@ MatchStage::Result MatchStage::draw(IMGUI& imgui, const Setup& st, const std::fu
 					const float w = u - DROP;
 					squash = 1 - 0.32f * std::exp(-6 * w) * std::cos(15 * w);
 				}
-				// idle, by character: koloss breathes slow and deep, blitz quick and twitchy, springer hops, normal bobs
+				// idle, by character
 				const float settle = std::min(1.f, std::max(0.f, (u - DROP - 0.6f) / 0.6f));
-				const float ph0 = t + i * 0.61f;
-				float breath = 0;
-				switch (p)
-				{
-					case team::POWER_KOLOSS:
-					{
-						// a heavy breath, in the chest: the top swells and rises, the feet stay
-						breath = 0.015f * std::sin(ph0 * 6.283f / 2.8f);
-						v.blobChest[b] = 0.09f * std::sin(ph0 * 6.283f / 2.8f) * settle;
-						// the floor gives as it sinks into the breath (the low point is at 3/4 of the cycle)
-						const float cyc = ph0 / 2.8f - 0.68f;
-						v.blobCrack[b] = settle > 0.5f ? cyc - std::floor(cyc) : -1.f;
-						break;
-					}
-					case team::POWER_BLITZ:
-						breath = 0.03f * std::sin(ph0 * 6.283f / 1.2f);
-						dx = 0.9f * std::sin(t * 41 + i * 3) * std::sin(t * 2.3f + i);
-						break;
-					case team::POWER_SPRINGER:
-					{
-						// like a boxer: light quick hops on the toes, never quite the same height; the feet
-						// move only in the air: each hop a step to a new spot (or on the spot), planted on landing
-						const float period = 0.46f, air = 0.68f;
-						const float c = std::fmod(ph0, period) / period;
-						const float hop = std::floor(ph0 / period);
-						auto rnd = [&](float k, float salt) {
-							const float v = std::sin(k * 12.9898f + i * 78.233f + salt) * 43758.5453f;
-							return v - std::floor(v);
-						};
-						// not every beat a hop: a few, then a beat or two on the toes, then again
-						auto hops = [&](float k) { return rnd(k, 11.3f) < 0.6f; };
-						// where it stands after beat k: the spot of its last hop
-						auto spot = [&](float k) {
-							for (int back = 0; back < 8; ++back, k -= 1)
-								if (hops(k))
-									return rnd(k, 0) < 0.3f ? 0.f : (rnd(k, 3.1f) * 2 - 1) * 16;
-							return 0.f;
-						};
-						const float from = spot(hop - 1), to = spot(hop);
-						if (hops(hop) && c < air)
-						{
-							const float q = c / air;
-							lift = (8 + 6 * rnd(hop, 7.7f)) * std::sin(3.14159f * q);
-							breath = 0.04f * std::sin(3.14159f * q);
-							// travelling to the hop's spot, leaning into the step
-							const float e = q * q * (3 - 2 * q);
-							dx += (from + (to - from) * e) * settle;
-							tilt += (to - from) * 0.45f * std::sin(3.14159f * q) * settle;
-						}
-						else if (hops(hop))
-						{
-							// down on the toes, squashed, standing where it landed
-							breath = -0.1f * std::sin(3.14159f * (c - air) / (1 - air));
-							dx += to * settle;
-						}
-						else
-						{
-							// on the toes: a light knee bob, staying put
-							breath = -0.04f * std::sin(3.14159f * c) * std::sin(3.14159f * c);
-							dx += to * settle;
-						}
-						break;
-					}
-					default:
-						breath = 0.04f * std::sin(ph0 * 6.283f / 1.8f);
-				}
-				squash *= 1 + breath * settle;
-				lift *= settle;
-				dx += 1.8f * std::sin(ph0 * 1.7f) * settle;
+				const StageIdle id = stageIdle(p, t, i, settle);
+				squash *= id.squash;
+				lift += id.lift;
+				dx += id.dx;
+				tilt += id.tilt;
+				v.blobChest[b] = id.chest;
+				v.blobCrack[b] = id.crack;
 				// before the fight: now and then the two in front crack their necks, each in its own time (random
 				// gaps of 9 to 20 s): over to one side and back, or over to one side, then the other, then back up
 				const int other = front[1 - sd];
 				if (!back[i] && other >= 0 && kindOf(other) != team::SEAT_FREE)
 				{
-					auto hash = [](unsigned a) {
-						a ^= a >> 16; a *= 0x7feb352du; a ^= a >> 15; a *= 0x846ca68bu; a ^= a >> 16;
-						return a;
-					};
-					auto rnd = [&](unsigned salt) { return (hash(salt) % 10000) / 10000.f; };
-					const unsigned me = (unsigned)i * 977u + (unsigned)sd * 31u + 5u;
-					float start = -100, at = 2 + 6 * rnd(me);
-					unsigned n = 0;
-					while (at <= t)
-					{
-						start = at;
-						++n;
-						at += 9 + 11 * rnd(me + n * 7919u);
-					}
-					const float c = t - start;
-					auto ease = [](float a, float b, float x) {
-						const float f = std::max(0.f, std::min(1.f, (x - a) / (b - a)));
-						return f * f * (3 - 2 * f);
-					};
-					const unsigned variant = hash(me * 31u + n * 104729u);
-					const float first = variant & 1 ? -1.f : 1.f;
-					const float A = 6;
-					const float neck = variant % 3 == 0
-						? first * A * (ease(0.f, 0.35f, c) - ease(0.85f, 1.25f, c))                                 // one side
-						: first * A * (ease(0.f, 0.35f, c) - 2 * ease(0.8f, 1.25f, c) + ease(1.75f, 2.15f, c));   // both
-					tilt += neck * settle;
+					tilt += neckCrack((unsigned)i * 977u + (unsigned)sd * 31u + 5u, t) * settle;
 				}
 				// charging up before the start: crouched, trembling, the front pair edging towards each other;
 				// at FIGHT they lunge
@@ -1619,6 +1839,10 @@ MatchStage::Result MatchStage::draw(IMGUI& imgui, const Setup& st, const std::fu
 				&& imgui.doImageButton(imgui.getNextId(), Vector2(cx + rl.title.size() * FONT_WIDTH_SMALL / 2.f + 16, y + 6),
 					Vector2(20, 20), "gfx/zahnrad.bmp", true))
 				out.cog = true;
+			// the ?: the font's own, a text button like the rest
+			if (rl.help && rl.editable && !counting
+				&& imgui.doButton(imgui.getNextId(), Vector2(cx + rl.title.size() * FONT_WIDTH_SMALL / 2.f + 10, y), "?", TF_SMALL_FONT))
+				out.help = true;
 			// a long value in the small font
 			const bool small = (rl.value.size() * FONT_WIDTH_NORMAL) > w - 56;
 			if (rl.editable && !counting)
@@ -1627,12 +1851,16 @@ MatchStage::Result MatchStage::draw(IMGUI& imgui, const Setup& st, const std::fu
 				if (small)
 				{
 					if (imgui.doImageButton(imgui.getNextId(), Vector2(cx - w / 2 + 11, y + 28), Vector2(22, 24), "gfx/pfeil_links.bmp", true)) d = -1;
-					if (imgui.doButton(imgui.getNextId(), Vector2(cx, y + 22), rl.value, TF_SMALL_FONT | TF_ALIGN_CENTER)) d = 1;
+					if (imgui.doButton(imgui.getNextId(), Vector2(cx, y + 22), rl.value, TF_SMALL_FONT | TF_ALIGN_CENTER))
+						d = rl.help ? UI_HELP : 1;
 					if (imgui.doImageButton(imgui.getNextId(), Vector2(cx + w / 2 - 11, y + 28), Vector2(22, 24), "gfx/pfeil_rechts.bmp", true)) d = 1;
 				}
 				else
-					d = uiStepper(imgui, cx - w / 2, y + 16, w, rl.value);
-				if (d)
+					d = uiStepper(imgui, cx - w / 2, y + 16, w, rl.value, rl.help);
+				// a click on the value of a rule with a list: the list (the arrows step)
+				if (d == UI_HELP)
+					out.help = true;
+				else if (d)
 				{
 					out.rule = k;
 					out.ruleStep = d;
@@ -1804,6 +2032,7 @@ void TeamOnlineState::room(const team::RoomInfo& r)
 	}
 
 	const MatchStage::Result res = mStage.draw(imgui, st, [this](const std::string& s, float v) { playSound(s, v); });
+	getApp().getAmbience().lineup(mStage.countSeconds());   // the stage's sound, flaring up with START
 	if (res.whiteOut)
 		getApp().getRenderManager().whiteIn(0.3f, 0.55f);
 	if (res.togglePreview)
@@ -1944,6 +2173,7 @@ void MatchSetupState::save()
 		c.setString("rules", mRuleSets[mRuleSet] + ".lua");
 	c.setInteger("local_mode", mMode);
 	c.setInteger("local_points", mPoints);
+	c.setInteger("scoretowin", mPoints);   // the classic 1 vs 1 (DuelMatch) plays to it
 	c.setBool("right_player_human", mKind[1] < 0);
 	if (mKind[1] >= 0)
 	{
@@ -2030,6 +2260,18 @@ void MatchSetupState::step_impl()
 		}
 		return;
 	}
+	if (mRuleList)
+	{
+		const int r = drawRuleList(imgui, mRuleChoices, mRuleSet, getInputMgr().exit());
+		if (r != -1)
+		{
+			if (r >= 0)
+				mRuleSet = r;
+			mRuleList = false;
+			imgui.resetSelection();
+		}
+		return;
+	}
 
 	// START: the countdown, then the match
 	const float t = SDL_GetTicks() / 1000.f;
@@ -2072,31 +2314,29 @@ void MatchSetupState::step_impl()
 		s.mine = r == 0;
 		st.seats.push_back(s);
 	}
-	auto rule = [&](const std::string& title, const std::string& value, bool cog = false) {
+	auto rule = [&](const std::string& title, const std::string& value, bool cog = false, bool help = false) {
 		MatchStage::Rule rl;
 		rl.title = title;
 		rl.value = value;
 		rl.editable = true;
 		rl.cog = cog;
+		rl.help = help;
 		st.rules.push_back(rl);
 	};
-	// the rules of the mode: a 1 vs 1 plays by its rule set, a team mode to its points (as online)
+	// the rules of the mode: points to win in every mode, a 1 vs 1 also by its rule set (a rule set may change the points)
 	enum { R_MODE, R_WIDTH, R_POINTS, R_TOUCHES, R_RULESET, R_DASH };
 	std::vector<int> shown;
 	rule("MODE", LOCAL_MODE_NAME[mMode]);
 	shown.push_back(R_MODE);
 	rule("COURT LENGTH", std::to_string(mEditor.width));
 	shown.push_back(R_WIDTH);
-	if (teamMode)
-	{
-		rule("POINTS TO WIN", std::to_string(mPoints));
-		shown.push_back(R_POINTS);
-	}
+	rule("POINTS TO WIN", std::to_string(mPoints));
+	shown.push_back(R_POINTS);
 	rule("TOUCHES PER SIDE", mEditor.touches == 0 ? std::string("NO LIMIT") : std::to_string(mEditor.touches));
 	shown.push_back(R_TOUCHES);
 	if (!teamMode)
 	{
-		rule("RULE SET", mRuleSets.empty() ? std::string("-") : ruleSetName(mRuleSets[mRuleSet]));
+		rule("RULE SET", mRuleSets.empty() ? std::string("-") : ruleSetName(mRuleSets[mRuleSet]), false, !mRuleSets.empty());
 		shown.push_back(R_RULESET);
 	}
 	rule("DASH", mEditor.sidesText(), true);
@@ -2126,6 +2366,7 @@ void MatchSetupState::step_impl()
 	}
 
 	const MatchStage::Result res = mStage.draw(imgui, st, [this](const std::string& s, float v) { playSound(s, v); });
+	getApp().getAmbience().lineup(mStage.countSeconds());   // the stage's sound, flaring up with START
 
 	if (res.whiteOut)
 		getApp().getRenderManager().whiteIn(0.3f, 0.55f);
@@ -2178,6 +2419,13 @@ void MatchSetupState::step_impl()
 	if (res.cog)
 	{
 		mDashView = true;
+		imgui.resetSelection();
+		return;
+	}
+	if (res.help)
+	{
+		mRuleChoices = ruleChoices(mRuleSets);
+		mRuleList = true;
 		imgui.resetSelection();
 		return;
 	}
@@ -2237,6 +2485,11 @@ void LocalTeamState::makeInputs()
 void LocalTeamState::step_impl()
 {
 	IMGUI& imgui = getIMGUI();
+	// the match and the finale's touchdown: the crowd (or the beach); the winners' stage its own (won or lost)
+	if (mFinale.started() && mFinale.onStage())
+		getApp().getAmbience().afterMatch(mFinale.won());
+	else
+		getApp().getAmbience().inMatch();
 	const bool ended = mMatch->state().winner >= 0;
 	if (!mInput[0])
 		makeInputs();   // here: the app is known once the state runs
@@ -2267,14 +2520,41 @@ void LocalTeamState::step_impl()
 			else
 				in[i] = mBots[i].think(*mMatch, (int)i);
 		}
+		const team::State before = mMatch->state();
 		mMatch->step(in);
-		for (const auto& e : mMatch->takeEvents())
-			if (e.type == team::Event::HIT)
-				playSound(SoundManager::IMPACT, e.intensity + BALL_HIT_PLAYER_SOUND_VOLUME);
+		const auto events = mMatch->takeEvents();
+		for (const auto& e : events)
+			if (e.type == team::Event::HIT)   // heard where the ball is
+				getApp().getSoundManager().playSound(SoundManager::IMPACT, e.intensity + BALL_HIT_PLAYER_SOUND_VOLUME,
+					SoundManager::panOf(mMatch->state().ballPos.x, mSet.width));
+		crowdOf(getApp().getAmbience(), events, before);
 		const team::State& c = mMatch->state();
+		for (int i = 0; i < c.slots; ++i)
+		{
+			const auto& b = c.blob[i];
+			const float hover = team::powerHover(b.power, mSet.power[i], b.vel.y, b.pos.y < GROUND_PLANE_HEIGHT - 4);
+			mPowerSounds.step(i, b.power, mSet.power[i], i < (int)mSeats.size() && mSeats[i].player >= 0, hover,
+				SoundManager::panOf(b.pos.x, mSet.width), PowerSounds::of(getApp().getSoundManager(), getApp().getAmbience()));
+		}
 		if (c.score[0] != mLastScore[0] || c.score[1] != mLastScore[1])
 		{
 			playSound(SoundManager::WHISTLE, ROUND_START_SOUND_VOLUME);
+			// the point made felt (the winning one is the finale's): won or lost for the side the players here
+			// are on (none of their own: players on both sides, or only bots)
+			const int scorer = c.score[1] > mLastScore[1] ? 1 : 0;
+			if (c.winner < 0)
+			{
+				int mine = -1;
+				bool both = false;
+				for (int i = 0; i < c.slots && i < (int)mSeats.size(); ++i)
+					if (mSeats[i].player >= 0)
+					{
+						both = both || (mine >= 0 && mine != c.blob[i].side);
+						mine = c.blob[i].side;
+					}
+				mPoints.point(getApp().getSoundManager(), scorer, both ? -1 : mine, c.ballPos, c.squishGround > 0, mSet.width,
+					TEAM_COLOR[scorer][0]);
+			}
 			mLastScore[0] = c.score[0];
 			mLastScore[1] = c.score[1];
 		}
@@ -2283,44 +2563,50 @@ void LocalTeamState::step_impl()
 	const team::State& st = mMatch->state();
 	std::vector<Color> colors;
 	std::vector<std::string> labels;
+	std::vector<bool> bots;
 	for (const Seat& s : mSeats)
 	{
 		colors.push_back(s.color);
+		bots.push_back(s.player < 0);
 		labels.push_back(s.player == 0 ? std::string("PLAYER 1") : s.player == 1 ? std::string("PLAYER 2") : s.name);
 	}
-	drawTeamMatch(imgui, getApp().getRenderManager(), st, st, mSet, colors, labels, mTrail);
-
 	if (ended)
 	{
-		// the side of player 1 wins or loses; with player 2 on the other side: which side won
-		int mySide = mSeats.empty() ? 0 : mSeats[0].side, otherPlayer = -1;
-		for (const Seat& s : mSeats)
-			if (s.player == 1) otherPlayer = s.side;
-		const bool versus = otherPlayer >= 0 && otherPlayer != mySide;
-		imgui.doCursor();
-		imgui.doOverlay(GEN_ID, Vector2(170, 200), Vector2(630, 380), Color(20, 24, 32), 0.9);
-		imgui.doText(GEN_ID, Vector2(400, 240), versus ? (st.winner == team::SIDE_LEFT ? "LEFT TEAM WINS" : "RIGHT TEAM WINS") :
-			st.winner == mySide ? "YOUR TEAM WINS" : "YOUR TEAM LOSES", TF_ALIGN_CENTER);
-		imgui.doText(GEN_ID, Vector2(400, 280), std::to_string(st.score[0]) + " : " + std::to_string(st.score[1]), TF_ALIGN_CENTER);
-		if (imgui.doButton(GEN_ID, Vector2(300, 330), TextManager::LBL_OK, TF_ALIGN_CENTER) || getInputMgr().exit())
+		// the match is over: the finale (the touchdown of the winning point, then the winners' stage)
+		if (!mFinale.started())
 		{
+			// the side of player 1 wins or loses; with player 2 on the other side: no side is "yours"
+			int mySide = mSeats.empty() ? 0 : mSeats[0].side, otherPlayer = -1;
+			for (const Seat& s : mSeats)
+				if (s.player == 1) otherPlayer = s.side;
+			if (otherPlayer >= 0 && otherPlayer != mySide)
+				mySide = -1;
+			std::vector<Finale::Player> players;
+			for (const Seat& s : mSeats)
+			{
+				Finale::Player p;
+				p.name = s.name;
+				p.tag = s.player == 0 ? "PLAYER 1" : s.player == 1 ? "PLAYER 2" : "CPU";
+				p.color = s.color;
+				p.power = s.power;
+				p.side = s.side;
+				players.push_back(p);
+			}
+			mFinale.start(viewOf(st, mSet.width, colors, mSet.power), st.ballVel, players, st.winner, st.score[0], st.score[1],
+				winHeadline(players, st.winner, mySide), mySide);
+		}
+		InputManager& im = getInputMgr();
+		const int r = mFinale.step(imgui, getApp().getRenderManager(), {"OK", "PLAY AGAIN", Finale::COG}, im.exit(), im.click(),
+			[this](const std::string& s, float v) { playSound(s, v); });
+		if (r == 0)
 			switchState(new MainMenuState());
-			return;
-		}
-		// play again: the same match from the start
-		if (imgui.doButton(GEN_ID, Vector2(500, 330), "PLAY AGAIN", TF_ALIGN_CENTER))
-		{
-			switchState(new LocalTeamState(mSeats, mSet));
-			return;
-		}
-		// the cog next to it: NEXT MATCH first
-		if (imgui.doImageButton(GEN_ID, Vector2(608, 342), Vector2(28, 28), "gfx/zahnrad.bmp", true))
-		{
-			switchState(new MatchSetupState());
-			return;
-		}
+		else if (r == 1)
+			switchState(new LocalTeamState(mSeats, mSet));   // the same match from the start
+		else if (r == 2)
+			switchState(new MatchSetupState());              // NEXT MATCH first
 		return;
 	}
+	drawTeamMatch(imgui, getApp().getRenderManager(), st, st, mSet, colors, labels, bots, mTrail, &mPoints);
 
 	// pause: the box under the score, as in the other game modes; Escape or a click on it
 	if (!mPaused)
@@ -2376,38 +2662,57 @@ void TeamOnlineState::game()
 	// court and score
 	std::vector<Color> colors;
 	std::vector<std::string> labels;
+	std::vector<bool> bots;
 	int nth[2] = {0, 0};
 	for (int i = 0; i < mClient->seats(); ++i)
 	{
 		int sd = mClient->side(i);
 		Color team = TEAM_COLOR[sd][std::min(nth[sd]++, 1)];
 		colors.push_back(mClient->isBot(i) ? team : Color(mClient->color(i)));
+		bots.push_back(mClient->isBot(i));
 		labels.push_back(i == mClient->mySeat() ? std::string("YOU") : mClient->name(i));
 	}
 	const bool spectator = mClient->spectating();
 	const auto& c = mClient->confirmed();
-	drawTeamMatch(imgui, getApp().getRenderManager(), mClient->display(), c, mClient->settings(), colors, labels, mTrail);
-	if (std::getenv("BLOBBY_TEAM_DEBUG"))
-		imgui.doText(GEN_ID, Vector2(8, 584), "ahead " + std::to_string(mClient->framesAhead()) + " lead " +
-			std::to_string(mClient->lead()) + " ping " + std::to_string(mClient->ping()), TF_SMALL_FONT);
-
-	const bool chatWasOpen = mChatActive;
-	chatStrip(!ended);
-
 	if (ended)
 	{
-		int w = mClient->winner();
-		bool mine = mClient->mySeat() >= 0 && w == mClient->side(mClient->mySeat());
-		imgui.doOverlay(GEN_ID, Vector2(200, 200), Vector2(600, 380), Color(20, 24, 32), 0.9);
-		imgui.doText(GEN_ID, Vector2(400, 240), mine ? "YOUR TEAM WINS" : w == team::SIDE_LEFT ? "LEFT TEAM WINS" : "RIGHT TEAM WINS", TF_ALIGN_CENTER);
-		imgui.doText(GEN_ID, Vector2(400, 280), std::to_string(c.score[0]) + " : " + std::to_string(c.score[1]), TF_ALIGN_CENTER);
-		if (imgui.doButton(GEN_ID, Vector2(300, 330), TextManager::LBL_OK, TF_ALIGN_CENTER) || getInputMgr().exit())
+		// the match is over: the finale (the touchdown of the winning point, then the winners' stage), the chat open
+		// under it, for the gg
+		if (!mFinale.started())
+		{
+			const int w = mClient->winner();
+			std::vector<Finale::Player> players;
+			for (int i = 0; i < mClient->seats(); ++i)
+			{
+				Finale::Player p;
+				p.name = mClient->name(i);
+				p.tag = i == mClient->mySeat() ? "YOU" : mClient->isBot(i) ? "BOT" : "";
+				p.color = colors[i];
+				p.power = mClient->settings().power[i];
+				p.side = mClient->side(i);
+				players.push_back(p);
+			}
+			const team::State last = mClient->display();
+			mFinale.start(viewOf(last, mClient->settings().width, colors, mClient->settings().power), last.ballVel, players, w,
+				c.score[0], c.score[1], winHeadline(players, w, mClient->mySeat() >= 0 ? mClient->side(mClient->mySeat()) : -1),
+				mClient->spectating() || mClient->mySeat() < 0 ? -1 : mClient->side(mClient->mySeat()));
+		}
+		InputManager& im = getInputMgr();
+		const bool chatOpen = mChatActive;
+		// the crowd stays for the touchdown; the winners' stage its own (won or lost)
+		if (mFinale.onStage())
+			getApp().getAmbience().afterMatch(mFinale.won());
+		else
+			getApp().getAmbience().inMatch();
+		const int r = mFinale.step(imgui, getApp().getRenderManager(), {"OK", "PLAY AGAIN"},
+			im.exit() && !chatOpen, im.click() && !chatOpen, [this](const std::string& s, float v) { playSound(s, v); });
+		chatStrip(mFinale.onStage());
+		if (r == 0)
 		{
 			mClient->backToLobby();
 			mLastScore[0] = mLastScore[1] = 0;
 		}
-		// play again: the new-room screen with this match's mode and rules
-		if (imgui.doButton(GEN_ID, Vector2(500, 330), "PLAY AGAIN", TF_ALIGN_CENTER))
+		else if (r == 1)
 		{
 			// a new room with this match's mode and rules, at once
 			const team::Mode m = mClient->mode();
@@ -2416,9 +2721,15 @@ void TeamOnlineState::game()
 			mLastScore[0] = mLastScore[1] = 0;
 			openRoom(m, set);
 		}
-		imgui.doCursor();
 		return;
 	}
+	drawTeamMatch(imgui, getApp().getRenderManager(), mClient->display(), c, mClient->settings(), colors, labels, bots, mTrail, &mPoints);
+	if (std::getenv("BLOBBY_TEAM_DEBUG"))
+		imgui.doText(GEN_ID, Vector2(8, 584), "ahead " + std::to_string(mClient->framesAhead()) + " lead " +
+			std::to_string(mClient->lead()) + " ping " + std::to_string(mClient->ping()), TF_SMALL_FONT);
+
+	const bool chatWasOpen = mChatActive;
+	chatStrip(true);
 
 	// pause / leave: a visible box under the score, the same place as in the
 	// other game modes; hit-tested with a generous area for fingers

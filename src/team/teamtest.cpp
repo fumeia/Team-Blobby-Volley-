@@ -289,6 +289,8 @@ static void engineChecks()
 	}
 	// 0) serve toss: the server may throw the ball up and hit it again; a third touch
 	//    in a row is a double touch (2v2), and the toss does not use up a touch
+	//    (the same for the teammate whose turn it is not)
+	for (int who : {0, 1})
 	for (int maxT : {3, 1})
 	{
 		Settings set;
@@ -301,7 +303,7 @@ static void engineChecks()
 		{
 			State s = m.state();
 			s.servingSide = SIDE_LEFT; s.server[0] = 0;
-			s.ballPos = Vector2(s.blob[0].pos.x, s.blob[0].pos.y - 70);
+			s.ballPos = Vector2(s.blob[who].pos.x, s.blob[who].pos.y - 70);
 			s.ballVel = Vector2(0, 3);
 			m.setState(s);
 			for (int i = 0; i < 30; ++i)
@@ -309,16 +311,47 @@ static void engineChecks()
 				m.step(none);
 				for (auto& e : m.takeEvents())
 				{
-					if (e.type == Event::HIT && e.slot == 0) hits++;
+					if (e.type == Event::HIT && e.slot == who) hits++;
 					if (e.type == Event::FAULT_DOUBLE || e.type == Event::FAULT_TOUCHES) fault = true;
 				}
 			}
 			if (k == 1) touchesAfter2 = m.state().touches[0];
 		}
-		const std::string t = " (max touches " + std::to_string(maxT) + ")";
-		CHECK(hits >= 2 && touchesAfter2 == 1, ("serve toss: toss and hit by the server are allowed, the hit is touch 1" + t).c_str());
+		const std::string t = std::string(who ? " (the teammate" : " (the server") + ", max touches " + std::to_string(maxT) + ")";
+		CHECK(hits >= 2 && touchesAfter2 == 1, ("serve toss: toss and hit by the same blob are allowed, the hit is touch 1" + t).c_str());
 		CHECK(fault && hits == 3, ("serve toss: a third touch in a row is a fault" + t).c_str());
 	}
+	// 0a) every bot serves, from wherever it stands (a beginner once stopped a few px too far from its spot to jump)
+	for (int team : {1, 2})
+		for (int level = 0; level < 5; ++level)
+		{
+			int hung = 0;
+			for (float w : {800.f, 1400.f})
+				for (int k = 0; k < 160; ++k)
+				{
+					Settings set;
+					set.width = w;
+					for (auto& p : set.power) p = k % POWER_COUNT;
+					Match m(team == 2 ? std::vector<int>{SIDE_LEFT, SIDE_LEFT, SIDE_RIGHT, SIDE_RIGHT} : std::vector<int>{SIDE_LEFT, SIDE_RIGHT}, set);
+					State s = m.state();
+					s.servingSide = k / 4 % 2;
+					s.server[0] = s.server[1] = team == 2 ? k / 8 % 2 : 0;
+					if (s.servingSide == SIDE_RIGHT) s.ballPos.x = w - s.ballPos.x;
+					for (int i = 0; i < s.slots; ++i)
+						s.blob[i].pos.x = (s.blob[i].side ? w / 2 + 50 : 0) + std::fmod(k * 37.7f + i * 101.3f, w / 2 - 50);
+					m.setState(s);
+					std::vector<Bot> bots(s.slots, Bot(level));
+					for (int f = 0; f < 75 * 10 && !m.state().running; ++f)
+					{
+						Input in[MAX_SLOTS];
+						for (int i = 0; i < s.slots; ++i) in[i] = bots[i].think(m, i);
+						m.step(in);
+					}
+					hung += !m.state().running;
+				}
+			CHECK(hung == 0, ("bots serve from anywhere (team of " + std::to_string(team) + ", level " + std::to_string(level) + "): "
+				+ std::to_string(hung) + " hung").c_str());
+		}
 	// 0b) the wall does not give touches back: a team with its touches used up (last by the teammate in 2v2),
 	//     the ball off the wall onto the blob: too many touches
 	for (int team : {1, 2})
@@ -542,6 +575,108 @@ static void simulate(const std::vector<int>& sides, const char* label, Settings 
 }
 
 // ---------------------------------------------------------------- powers (Power.h)
+// points to win: ahead by two, by one when one point wins
+static void winChecks()
+{
+	auto winnerAt = [](int points, int left, int right) {
+		Settings set; set.scoreToWin = points;
+		Match m({SIDE_LEFT, SIDE_RIGHT}, set);
+		State st = m.state();
+		st.score[0] = left; st.score[1] = right;
+		st.running = true;
+		st.ballValid = true;
+		st.squishGround = 0;
+		st.servingSide = SIDE_LEFT;
+		// the next point to the left: the ball on the right's ground, away from its blob
+		st.ballPos = Vector2(set.width - 40, GROUND_PLANE_HEIGHT_MAX - 40);
+		st.ballVel = Vector2(0, 8);
+		m.setState(st);
+		for (int f = 0; f < 200 && m.state().winner < 0 && m.state().score[0] == left; ++f)
+		{
+			Input in[4];
+			m.step(in);
+		}
+		return std::make_pair(m.state().score[0], (int)m.state().winner);
+	};
+	const auto one = winnerAt(1, 0, 0), two = winnerAt(2, 1, 0), twoClose = winnerAt(2, 1, 1), fifteen = winnerAt(15, 14, 14);
+	std::printf("win: to 1 at 1:0 %d, to 2 at 2:0 %d, to 2 at 2:1 %d, to 15 at 15:14 %d (score %d %d %d %d)\n",
+		one.second, two.second, twoClose.second, fifteen.second, one.first, two.first, twoClose.first, fifteen.first);
+	CHECK(one.first == 1 && one.second == SIDE_LEFT, "points to win 1: the first point wins");
+	CHECK(two.first == 2 && two.second == SIDE_LEFT, "points to win 2: 2:0 wins");
+	CHECK(twoClose.first == 2 && twoClose.second < 0, "points to win 2: 2:1 is not a win (ahead by two)");
+	CHECK(fifteen.first == 15 && fifteen.second < 0, "points to win 15: 15:14 is not a win");
+}
+
+/// hit-stop: after a smash with this many orbs (0: a plain hit), how many frames the ball stands still, and its
+/// speed once it moves again
+static std::pair<int, float> hitstopAfter(int orbs)
+{
+	Settings set; set.power[0] = POWER_BLITZ;
+	Match m({SIDE_LEFT, SIDE_RIGHT}, set);
+	State st = m.state();
+	st.running = true;
+	st.ballValid = true;
+	st.blob[0].power.armed = orbs > 0 ? SMASH_WINDOW : 0;
+	st.blob[0].power.orbs = (uint8_t)std::max(1, orbs);
+	st.ballPos = Vector2(st.blob[0].pos.x + 10, st.blob[0].pos.y - 150);
+	st.ballVel = Vector2(0, 9);
+	m.setState(st);
+	Input in[2];
+	int f = 0;
+	while (f++ < 60 && m.state().ballVel.y >= 0)
+		m.step(in);
+	const Vector2 at = m.state().ballPos;
+	int still = 0;
+	while (still < 40)
+	{
+		m.step(in);
+		if (!(m.state().ballPos == at))
+			break;
+		++still;
+	}
+	return std::make_pair(still, m.state().ballVel.length());
+}
+
+static void hitstopChecks()
+{
+	const auto plain = hitstopAfter(0), one = hitstopAfter(1), two = hitstopAfter(2), three = hitstopAfter(3);
+	std::printf("hit-stop: plain %d, smash with 1 orb %d, 2 orbs %d, 3 orbs %d frames (speed after it %.1f %.1f %.1f %.1f)\n",
+		plain.first, one.first, two.first, three.first, plain.second, one.second, two.second, three.second);
+	CHECK(plain.first == 0, "hit-stop: none after a plain hit");
+	CHECK(one.first == HITSTOP_SMASH[1] && two.first == HITSTOP_SMASH[2] && three.first == HITSTOP_SMASH[3],
+		"hit-stop: a smash stands still longer with more orbs");
+	CHECK(three.second > two.second && two.second > one.second && one.second > plain.second,
+		"hit-stop: the smash keeps its speed after it");
+	// the other player's jump pressed (and let go) in the hit-stop is not lost: it jumps on the first frame after
+	// it; one held through it jumps then too
+	auto jumpAfter = [](bool letGo) {
+		Settings set; set.power[0] = POWER_BLITZ;
+		Match m({SIDE_LEFT, SIDE_RIGHT}, set);
+		State st = m.state();
+		st.running = true; st.ballValid = true;
+		st.blob[0].power.armed = SMASH_WINDOW; st.blob[0].power.orbs = 3;
+		st.ballPos = Vector2(st.blob[0].pos.x + 10, st.blob[0].pos.y - 150);
+		st.ballVel = Vector2(0, 9);
+		m.setState(st);
+		Input in[2];
+		int f = 0;
+		while (f++ < 60 && m.state().hitstop == 0)
+			m.step(in);
+		const int frozen = m.state().hitstop;
+		in[1].up = true;
+		m.step(in);
+		if (letGo)
+			in[1].up = false;
+		for (int k = 1; k < frozen; ++k)
+			m.step(in);
+		const bool stillDuring = m.state().blob[1].vel.y == 0;
+		m.step(in);
+		return stillDuring && m.state().blob[1].vel.y < 0;
+	};
+	CHECK(jumpAfter(true), "hit-stop: a jump pressed in it is kept for the frame after it");
+	CHECK(jumpAfter(false), "hit-stop: a jump held through it jumps after it");
+}
+
 static void powerChecks()
 {
 	// a springer's air jump gives the dash back (long cooldown): dash up, air jump in the dash, dash sideways at once
@@ -1000,7 +1135,7 @@ static void powerChecks()
 			CHECK(side.x >= 5.4f && side.y <= 8.f, "koloss: a heavy ball off the side of the head still goes forward, no steeper than a normal one");
 			CHECK(spike.y <= -7.f, "koloss: a received heavy spike still goes up");
 		}
-		// 2 on 2: a teammate's touch takes the weight off without any effect
+		// 2 on 2: a teammate's touch keeps the ball heavy (no effect on the teammate), for the opponents
 		{
 			Settings set; set.power[0] = POWER_KOLOSS;
 			Match m({SIDE_LEFT, SIDE_LEFT, SIDE_RIGHT, SIDE_RIGHT}, set);
@@ -1015,8 +1150,8 @@ static void powerChecks()
 				Input in[4];
 				m.step(in);
 			}
-			CHECK(!m.state().blob[0].power.heavy && m.state().blob[1].power.fx != FX_HEAVY && m.state().ballVel.y < 0,
-				"koloss: a heavy ball touched by a teammate is a normal ball");
+			CHECK(m.state().blob[0].power.heavy && m.state().blob[1].power.fx != FX_HEAVY && m.state().ballVel.y < 0,
+				"koloss: a heavy ball touched by a teammate stays heavy");
 		}
 		// a team's power hits stay with the ball and stack: the speed of the next touch (blob 1, the left
 		// back blob) with the ball carrying boost from boostSlot's hit; smash: blob 1 is a blitz with its smash armed
@@ -1042,10 +1177,11 @@ static void powerChecks()
 			const float plain = next(100, -1, false).first;
 			const float carried = next(140, 0, false).first, fromOpp = next(140, 2, false).first, own = next(140, 1, false).first;
 			const auto stack = next(110, 0, true), capped = next(150, 0, true);
-			std::printf("next touch: plain %.1f, a teammate's smash %.1f, the opponents' %.1f, its own %.1f, "
+			std::printf("next touch: plain %.1f, plain after a teammate's smash %.1f, the opponents' %.1f, its own %.1f, "
 				"heavy hit + smash %.1f (boost %d), smash on a stacked ball %.1f (boost %d)\n",
 				plain, carried, fromOpp, own, stack.first, stack.second, capped.first, capped.second);
-			CHECK(std::fabs(carried / plain - 1.4f) < 0.03f, "power: a teammate's smash stays with the ball");
+			CHECK(std::fabs(carried / plain - 1) < 0.02f && next(140, 0, false).second == 100,
+				"power: a plain touch after a teammate's smash hits as any, the ball's boost gone");
 			CHECK(std::fabs(fromOpp / plain - 1) < 0.02f && std::fabs(own / plain - 1) < 0.02f,
 				"power: no carry from the opponents or from the own hit before");
 			CHECK(stack.second == 154 && std::fabs(stack.first / plain - 1.54f) < 0.03f, "power: a smash on a koloss's hit stacks");
@@ -1686,6 +1822,8 @@ int main(int argc, char** argv)
 	{
 		engineChecks();
 		powerChecks();
+		winChecks();
+		hitstopChecks();
 		{
 			Settings mixed; mixed.power[0] = POWER_SPRINGER; mixed.power[1] = POWER_KOLOSS; mixed.power[2] = POWER_BLITZ; mixed.power[3] = POWER_KOLOSS;
 			simulate({SIDE_LEFT, SIDE_LEFT, SIDE_RIGHT, SIDE_RIGHT}, "sim 2v2 with powers", mixed, 1, 1);

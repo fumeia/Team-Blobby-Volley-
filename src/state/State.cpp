@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 /* header include */
 #include "State.h"
+#include "Ambience.h"
 
 /* includes */
 #include <algorithm>
@@ -109,7 +110,10 @@ void MainMenuState::step_impl()
 
 	imgui.doCursor();
 	if (Updater::nightly())
+	{
 		imgui.doMenuBackground(GEN_ID);
+		getApp().getAmbience().menu(getApp().getRenderManager().menuStadium());   // heard as it is seen
+	}
 	else
 		imgui.doImage(GEN_ID, Vector2(400.0, 300.0), "background");
 	imgui.doOverlay(GEN_ID, Vector2(0.0, 0.0), Vector2(800.0, 600.0));
@@ -249,7 +253,10 @@ void CreditsState::step_impl()
 	IMGUI& imgui = getIMGUI();
 	imgui.doCursor();
 	if (Updater::nightly())
+	{
 		imgui.doMenuBackground(GEN_ID);
+		getApp().getAmbience().menu(getApp().getRenderManager().menuStadium());   // heard as it is seen
+	}
 	else
 		imgui.doImage(GEN_ID, Vector2(400.0, 300.0), "background");
 	imgui.doOverlay(GEN_ID, Vector2(0.0, 0.0), Vector2(800.0, 600.0));

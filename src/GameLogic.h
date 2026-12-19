@@ -149,6 +149,8 @@ class IGameLogic: public ObjectCounter<IGameLogic>
 		// script information
 		virtual std::string getAuthor() const = 0;
 		virtual std::string getTitle() const  = 0;
+		/// what the rules do, in a sentence or two (a script's __DESCRIPTION__; empty if it has none)
+		virtual std::string getDescription() const { return {}; }
 
 	protected:
 		/// this method must be called if a team scores

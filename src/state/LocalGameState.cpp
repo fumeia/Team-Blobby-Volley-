@@ -107,6 +107,8 @@ void LocalGameState::init()
 	mRecorder->setPlayerColors( leftPlayer.getStaticColor(), rightPlayer.getStaticColor() );
 	mRecorder->setGameSpeed((float)config->getInteger("gamefps"));
 	mRecorder->setGameRules( config->getString("rules") );
+	mCpu[0] = !config->getBool("left_player_human");
+	mCpu[1] = !config->getBool("right_player_human");
 }
 
 
@@ -114,6 +116,42 @@ void LocalGameState::init()
 void LocalGameState::step_impl()
 {
 	IMGUI& imgui = getIMGUI();
+
+	// nightly: the match is won, its finale; the replay prompt (or its error) over it
+	if (mWinner && Updater::nightly())
+	{
+		// "YOU": the one human against a CPU
+		const PlayerSide me = mCpu[0] == mCpu[1] ? NO_PLAYER : mCpu[0] ? RIGHT_PLAYER : LEFT_PLAYER;
+		const bool prompt = mSaveReplay || !mErrorMessage.empty();
+		const int r = stepFinale(mMatch->winningPlayer(), me, mCpu,
+			prompt ? std::vector<std::string>() : std::vector<std::string>{"OK", "PLAY AGAIN", Finale::COG, "SAVE REPLAY"},
+			!prompt && getInputMgr().exit());
+		if (!mErrorMessage.empty())
+			displayErrorMessageBox();
+		else if (mSaveReplay)
+		{
+			if (displaySaveReplayPrompt())
+				saveReplay(*mRecorder);
+			// Escape: out of the prompt, back to the stage
+			else if (getInputMgr().exit())
+			{
+				mSaveReplay = false;
+				imgui.resetSelection();
+			}
+		}
+		else if (r == 0)
+			switchState(new MainMenuState());
+		else if (r == 1)
+			switchState(new LocalGameState());
+		else if (r == 2)
+			switchState(new MatchSetupState());
+		else if (r == 3)
+		{
+			mSaveReplay = true;
+			imgui.resetSelection();
+		}
+		return;
+	}
 
 	if(!mErrorMessage.empty())
 	{

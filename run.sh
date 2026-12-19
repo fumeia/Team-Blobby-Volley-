@@ -85,7 +85,7 @@ if [ "$WHAT" = game ] && [ "$HIDDEN" = 1 ]; then
   for _ in $(seq 50); do [ -e "/tmp/.X11-unix/X$N" ] && break; sleep 0.1; done
   echo ":$N" > "$R/display"
   echo "hidden: display :$N (also in $R/display)"
-  DISPLAY=":$N" SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy WAYLAND_DISPLAY= "$B/blobby/blobby" "$@"
+  DISPLAY=":$N" SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER="${HIDDEN_AUDIO:-dummy}" WAYLAND_DISPLAY= "$B/blobby/blobby" "$@"
   exit $?
 fi
 case $WHAT in

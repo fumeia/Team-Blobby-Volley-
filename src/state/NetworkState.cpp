@@ -31,6 +31,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "raknet/PacketEnumerations.h"
 
 #include "NetworkState.h"
+#include "Updater.h"
 #include "GameLogic.h"
 #include "replays/ReplayRecorder.h"
 #include "DuelMatch.h"
@@ -523,10 +524,40 @@ void NetworkGameState::step_impl()
 
 	// does this generate any problems if we pause at the exact moment an event is set ( i.e. the ball hit sound
 	// could be played in a loop)?
-	presentGame();
-	presentGameUI();
+	// nightly: the match is won, its finale in place of the court (the prompts over it)
+	const bool finale = mNetworkState == PLAYER_WON && Updater::nightly() && !isBot();
+	if (finale)
+	{
+		mMatch->updateEvents(); // so the last whistle will be sounded
+		const bool prompt = mSaveReplay || mWaitingForReplay || !mErrorMessage.empty();
+		const bool cpu[2] = {false, false};
+		const int r = stepFinale(mWinningPlayer, mOwnSide, cpu,
+			prompt ? std::vector<std::string>() : std::vector<std::string>{"OK", "SAVE REPLAY"}, !prompt && is_exiting());
+		if (r == 0)
+		{
+			switchState(new MainMenuState());
+			return;
+		}
+		if (r == 1)
+		{
+			mSaveReplay = true;
+			imgui.resetSelection();
+		}
+		if (!prompt)
+			return;
+	}
+	else
+	{
+		presentGame();
+		presentGameUI();
+	}
 
-	if (is_exiting() && mNetworkState != PLAYING)
+	if (finale && is_exiting() && mWaitingForReplay)
+	{
+		mWaitingForReplay = false;
+		imgui.resetSelection();
+	}
+	else if (is_exiting() && mNetworkState != PLAYING && !finale)
 	{
 		if(mNetworkState == PAUSING)
 		{

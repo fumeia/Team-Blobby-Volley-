@@ -97,6 +97,35 @@ void DuelMatch::step()
 		mTransformedInput[RIGHT_PLAYER] = mLogic->transformInput( mTransformedInput[RIGHT_PLAYER], RIGHT_PLAYER );
 	}
 
+	// hit-stop after a power hit: everything stands still, the rules too (their touch timers would run out); a
+	// press of jump, dash or power in it is kept for the first frame after it (as a fighting game buffers it)
+	if (mPhysicWorld->hitstop() > 0)
+	{
+		for (int i = 0; i < MAX_PLAYERS; ++i)
+		{
+			const PlayerInput& n = mTransformedInput[i];
+			const PlayerInput& u = mUsedInput[i];
+			PlayerInput& b = mBufferedInput[i];
+			b.up = b.up || (n.up && !u.up);
+			b.dash = b.dash || (n.dash && !u.dash);
+			b.power = b.power || (n.power && !u.power);
+		}
+		mPhysicWorld->holdStep();
+		// nothing happens in it: only what came in meanwhile (online: the server's) is handed on, so the hit that
+		// started it is not given again every frozen frame (its sound rattled, its blood spilled again)
+		updateEvents();
+		return;
+	}
+	for (int i = 0; i < MAX_PLAYERS; ++i)
+	{
+		PlayerInput& in = mTransformedInput[i];
+		in.up = in.up || mBufferedInput[i].up;
+		in.dash = in.dash || mBufferedInput[i].dash;
+		in.power = in.power || mBufferedInput[i].power;
+		mBufferedInput[i] = PlayerInput();
+		mUsedInput[i] = in;
+	}
+
 	// do steps in physic and logic
 	mPhysicWorld->step( mTransformedInput[LEFT_PLAYER], mTransformedInput[RIGHT_PLAYER],
 						mLogic->isBallValid(), mLogic->isGameRunning() );
@@ -143,8 +172,10 @@ void DuelMatch::step()
 	// if the round is finished, we
 	// reset BallDown, reset the World
 	// to let the player serve
-	// and trigger the EVENT_RESET
-	if (!mLogic->isBallValid() && canStartRound(mLogic->getServingPlayer()))
+	// and trigger the EVENT_RESET; not once the match is won (a soft winning point, low and flat, would else be
+	// served again in the very step it was scored: the finale's touchdown then froze the ball over the winner)
+	if (!mLogic->isBallValid() && mLogic->getWinningPlayer() == NO_PLAYER &&
+		canStartRound(mLogic->getServingPlayer()))
 	{
 		resetBall( mLogic->getServingPlayer() );
 		mLogic->onServe();

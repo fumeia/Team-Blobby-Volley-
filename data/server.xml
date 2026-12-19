@@ -6,5 +6,5 @@
 	<var name="maximum_clients" value="100" />
 	<var name="name" value="Blobby Volley 2 Server"/>
 	<var name="description" value="replace this with a description of the server. To do this, edit data/server.xml"/>
-	<var name="rules" value="default.lua classic.lua back_defence.lua one_hit_wonder.lua the_double.lua blitz.lua firewall.lua sticky_mode.lua jumping_jack.lua tennis.lua"/>
+	<var name="rules" value="default.lua classic.lua back_defence.lua one_hit_wonder.lua the_double.lua firewall.lua sticky_mode.lua jumping_jack.lua tennis.lua"/>
 </userconfig>

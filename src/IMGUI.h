@@ -98,6 +98,8 @@ class IMGUI : public ObjectCounter<IMGUI>
 		void doInactiveMode(bool inactive) { mInactive = inactive; }
 
 		int getNextId() { return mIdCounter++; };
+		/// the button with this id is the one selected (under the mouse, or by keyboard or controller)
+		bool isActive(int id) const { return id == mActiveButton; }
 
 		const TextManager& textMgr() const;
 		const std::string& getText(TextManager::STRING id) const;

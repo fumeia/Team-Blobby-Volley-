@@ -37,6 +37,10 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "FileWrite.h"
 #include "MatchSettings.h"
 #include "GameLogic.h"
+#include "DuelMatchState.h"
+#include "state/BotLevels.h"
+#include "team/TeamBot.h"
+#include "team/TeamMatch.h"
 
 /* implementation */
 
@@ -51,10 +55,156 @@ struct DuelResult {
 DuelResult duel(std::string left, std::string right, bool verbose=false);
 void present(const DuelResult& result);
 
+// ---------------------------------------------------------------- returns: how strong is each CPU level?
+// The same random balls, played over the net from the left at the right side, for the 1 vs 1 scripts and the team bots:
+// how many come back over the net (nobody plays them on the left). "easy" are high slow balls, "hard" fast flat ones.
+
+struct Shot { Vector2 pos, vel; };
+
+static std::vector<Shot> shots(float width, bool hard, int n)
+{
+	std::mt19937 rnd(hard ? 2 : 1);
+	auto roll = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rnd); };
+	std::vector<Shot> out;
+	while ((int)out.size() < n)
+	{
+		const float net = width / 2, y1 = GROUND_PLANE_HEIGHT_MAX - BALL_RADIUS;
+		const Vector2 from(roll(net * 0.3f, net - 60), roll(150, 320));
+		const float to = roll(net + 60, width - 40), t = hard ? roll(50, 72) : roll(85, 125);
+		const Vector2 vel((to - from.x) / t, (y1 - from.y - 0.5f * BALL_GRAVITATION * t * t) / t);
+		// over the net, with room; no faster than a hit can be
+		const float tn = (net - from.x) / vel.x;
+		const float yn = from.y + vel.y * tn + 0.5f * BALL_GRAVITATION * tn * tn;
+		if (yn < NET_SPHERE_POSITION - 45 && vel.length() < 19)
+			out.push_back({from, vel});
+	}
+	return out;
+}
+
+static float classicReturns(const std::string& script, int delay, const std::vector<Shot>& balls)
+{
+	DuelMatch match{false, "default.lua", 100000};
+	auto bot = std::make_shared<ScriptedInputSource>("scripts/" + script, RIGHT_PLAYER, delay, &match);
+	bot->setWaitTime(0);
+	match.setPlayers(PlayerIdentity{}, PlayerIdentity{});
+	match.setInputSources(std::make_shared<InputSource>(), bot);
+	const float net = MatchSettings::net();
+	int back = 0;
+	for (const Shot& b : balls)
+	{
+		// between the balls the game rests for a moment, as between points
+		DuelMatchState st = match.getState();
+		st.logicState.isGameRunning = false;
+		st.logicState.isBallValid = true;
+		st.logicState.servingPlayer = LEFT_PLAYER;
+		st.logicState.hitCount[0] = st.logicState.hitCount[1] = 0;
+		st.worldState.ballPosition = Vector2(net / 2, 200);
+		st.worldState.ballVelocity = Vector2(0, 0);
+		st.worldState.blobPosition[LEFT_PLAYER] = Vector2(10, GROUND_PLANE_HEIGHT);
+		st.worldState.blobPosition[RIGHT_PLAYER] = Vector2(net * 1.5f, GROUND_PLANE_HEIGHT);
+		st.worldState.blobVelocity[RIGHT_PLAYER] = Vector2(0, 0);
+		match.setState(st);
+		match.step();
+		st = match.getState();
+		st.logicState.isGameRunning = true;
+		st.logicState.hitCount[LEFT_PLAYER] = 1;
+		st.worldState.ballPosition = b.pos;
+		st.worldState.ballVelocity = b.vel;
+		match.setState(st);
+		const int lost = match.getScore(LEFT_PLAYER);
+		bool here = false;
+		for (int f = 0; f < 75 * 20 && match.getScore(LEFT_PLAYER) == lost; ++f)
+		{
+			match.step();
+			const float x = match.getBallPosition().x;
+			here = here || x > net + 40;
+			if (here && x < net - 40) { back++; break; }
+		}
+	}
+	return 100.f * back / balls.size();
+}
+
+static float teamReturns(int size, int level, const std::vector<Shot>& balls, float width)
+{
+	team::Settings set;
+	set.width = width;
+	set.scoreToWin = 1000000;
+	std::vector<int> sides{team::SIDE_LEFT};
+	sides.insert(sides.end(), size, team::SIDE_RIGHT);
+	team::Match m(sides, set);
+	std::vector<team::Bot> bots(sides.size(), team::Bot(level));
+	const float net = width / 2;
+	int back = 0;
+	for (const Shot& b : balls)
+	{
+		const auto think = [&] {
+			team::Input in[team::MAX_SLOTS];
+			for (size_t i = 1; i < sides.size(); ++i) in[i] = bots[i].think(m, (int)i);
+			m.step(in);
+			m.takeEvents();
+		};
+		team::State s = m.state();
+		s.running = false; s.ballValid = true; s.servingSide = team::SIDE_LEFT;
+		s.touches[0] = s.touches[1] = 0; s.lastTouch = -1;
+		s.ballPos = Vector2(net / 2, 200); s.ballVel = Vector2(0, 0);
+		for (int i = 0; i < s.slots; ++i)
+		{
+			s.blob[i].pos = Vector2(i == 0 ? 10 : m.homeX(i), GROUND_PLANE_HEIGHT);
+			s.blob[i].vel = Vector2(0, 0);
+			s.blob[i].squish = 0;
+		}
+		m.setState(s);
+		think();
+		s = m.state();
+		s.running = true; s.touches[0] = 1; s.lastTouch = 0;
+		s.ballPos = b.pos; s.ballVel = b.vel;
+		m.setState(s);
+		const int lost = s.score[0];
+		bool here = false;
+		for (int f = 0; f < 75 * 20 && m.state().score[0] == lost; ++f)
+		{
+			think();
+			const float x = m.state().ballPos.x;
+			here = here || x > net + 40;
+			if (here && x < net - 40) { back++; break; }
+		}
+	}
+	return 100.f * back / balls.size();
+}
+
+static void returns()
+{
+	IGameLogic::serveToss = true;
+	for (float width : {800.f, 1400.f})
+	{
+		MatchSettings::setCourtWidth(width);
+		const auto easy = shots(width, false, 400), hard = shots(width, true, 400);
+		std::printf("court %.0f, balls played back over the net (easy / hard balls):\n", width);
+		for (int l = 0; l < botlevel::COUNT; ++l)
+		{
+			const int d = botlevel::DELAY[l];
+			std::printf("  %-8s  1 vs 1 script %3.0f %% / %3.0f %%   team bot alone %3.0f %% / %3.0f %%   team of two %3.0f %% / %3.0f %%\n",
+				botlevel::NAME[l], classicReturns("reduced.lua", d, easy), classicReturns("reduced.lua", d, hard),
+				teamReturns(1, 4 - l, easy, width), teamReturns(1, 4 - l, hard, width),
+				teamReturns(2, 4 - l, easy, width), teamReturns(2, 4 - l, hard, width));
+		}
+	}
+}
+
 int main(int argc, char* argv[])
 {
+	if (argc == 2 && std::string(argv[1]) == "returns")
+	{
+		FileSystem filesys(argv[0]);
+		filesys.setWriteDir("/tmp");
+		filesys.addToSearchPath("data");
+		SDL_Init(SDL_INIT_TIMER);
+		returns();
+		return EXIT_SUCCESS;
+	}
 	if(argc < 3) {
 		std::cerr << "Usage: " << argv[0] << " LEFT RIGHT [COURT_WIDTH] [toss] [dashL] [dashR] [boost]\n"
+		          << "       " << argv[0] << " returns (how many balls each CPU level plays back, 1 vs 1 scripts and team bots)\n"
 		          << "  COURT_WIDTH: 600 to 1400 (default 800); toss: the nightly serve toss;\n"
 		          << "  dashL / dashR: that side's bot may dash sideways (allL / allR: all ways); boost: dash hits are faster;\n"
 		          << "  blitzL / blitzR: that bot plays blitz (its smash)\n";

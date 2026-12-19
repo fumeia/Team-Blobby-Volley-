@@ -80,6 +80,10 @@ the two blobs of a team. Teammates bump into each other; walking towards each ot
 - `src/team/TeamMatch.*`: the team engine, separate from `PhysicWorld`/`DuelMatch`, so classic 1 vs 1 online play
   and replays stay unchanged. Same constants, so blobs move and hit exactly like in 1 vs 1.
 - `src/team/TeamBot.*`: the CPU player for team games (server bots, local team matches and the headless tests).
+- `src/team/BotHandicap.h`: what makes a CPU level weak (reacts late, misjudges the ball and its own place), shared by
+  the 1 vs 1 scripts (`ScriptedInputSource`) and the team bots. Before, the team bots had no such limits: every level
+  played back nearly every ball. `botbench returns` plays the same random balls at each level of both and counts how
+  many come back (BEGINNER on the 800 court: script 60 %, team of two 99 % before, 70 % now).
   Teammates decide alike from the same state: the one nearer the ball plays it (a tie: the lower slot), the other
   waits in the other half; with nothing to play (the ball over there, the other team serving) the one further from
   the net takes the back, the other the front, so they never push into each other (the sims count it).
@@ -132,7 +136,9 @@ the original's photographed ones; enlarged palms are sharpened like the original
 Classic online 1 vs 1 always uses the standard court and 3 touches (old clients and servers), and replays are
 only saved for standard rules.
 
-Serve toss (nightly, build 17): the serving blob's first touch only throws the ball up; it does not count as a
+Serve toss (nightly, build 17): the first touch only throws the ball up, whichever blob of the serving team makes it
+(team protocol 26; before, only the one whose turn it was, and the other's second hit was a double touch; in a
+team of a player and a bot its label says SERVE while the ball hangs, as the bot serves only on its turn); it does not count as a
 touch and the same blob may hit again (a third touch in a row is still a double touch in a team of two). In team
 games and local games; classic online games keep the server's rules (`IGameLogic::serveToss`).
 Dash (build 17, 18): the lone blob of a 2 vs 1 gets input bit 8: 10 frames at 2.6 times walking speed scaled by
@@ -193,7 +199,15 @@ hits, 5-6 delay; the network state sends the dash in 3 bytes per blob. config.xm
 A, D, W) and Right Shift (arrows), the down keys S and Down; a down key equal to the dash key is ignored.
 GAME RULES: OPPONENT is one list, PLAYER 2 and CPU of each strength (the strength slider is gone), so the
 dash rows fit.
-Cogs (`gfx/zahnrad.bmp`, black = see-through like the arrows; an image button, so mouse or touch only): main menu
+The rule list (`drawRuleList`, the ?: the font's own, a text button, next to RULE SET in NEXT
+MATCH and GAME RULES and next to the rules button of the classic lobby; in NEXT MATCH and GAME RULES a click on the
+rule set's name opens it too, the arrows step, `uiStepper`'s `valueHelp`): the rule sets' names on the left (a click picks
+one, the current one marked), on the right a panel with what the one under the mouse or selected does (`IMGUI::isActive`),
+else the current one's: its name, author, IN USE, and its `__DESCRIPTION__` (a rule script's global next to
+`__TITLE__`, `IGameLogic::getDescription`), wrapped in full. The lobby gets only titles from the server, so it looks the
+description up in the local script of the same title (`ruleAboutByTitle`); while the list is open the lobby substate
+draws the whole screen (`takesScreen`).
+Cogs (`gfx/zahnrad.bmp`, drawn by `tools/coggen.py` like the font's letters: one slanted brush stroke in green and pink; black = see-through like the arrows; an image button, so mouse or touch only): main menu
 START now starts `LocalGameState` directly with the saved settings and the cog next to it opens `RulesState(true)`
 (NEXT MATCH); the same for PLAY AGAIN after a local match. The rules screens and the new-room panel show one DASH
 row (`RulesEditor::dashSides`: OFF, BOTH, LEFT, RIGHT) and a cog to the DASH view (`RulesEditor::drawDash`, drawn
@@ -227,9 +241,10 @@ corrections (`TEAMTEST_SMOOTH`, 6 matches of 4 minutes); every other value is wo
 32.8 px but jerk 3.57 against 33.5 px / 0.30; 0.95: 43.3 px; ball 0.60: 4.3 px but jerk 1.04 against 5.7 / 0.85;
 0.90 worse in both). team-test measures what client 0 draws against the server's state for the same frame, only while
 a rally runs; `TEAMTEST_POINTS` sets the points to win, `TEAMTEST_DELAY` the input delay of every player.
-Power stacking (team protocol 19): a hit's power factor (`powerHit`: smash, koloss air hit, swift hit) times what the
-ball carries from a teammate's last hit (`State::boost` in hundredths, `boostSlot` the blob that hit it; not from the
-opponents, not from the same blob again, cleared at the serve) is the hit's factor and the new carried value
+Power stacking (team protocol 19): a power hit's factor (`powerHit`: smash, koloss air hit, swift hit) times what
+the ball carries from a teammate's last hit (`State::boost` in hundredths, `boostSlot` the blob that hit it; not from
+the opponents, not from the same blob again, cleared at the serve; since protocol 25 only for a power hit: a plain
+touch hits as any and clears it, so a smash's speed does not pass round the team) is the hit's factor and the new carried value
 (`powerCarry`, at most `BOOST_MAX` 180 since the orbs, 160 before). The dash hit boost is not carried. Both are sent with the state.
 One touch lasts while the same blob stays in contact within `TOUCH_FRAMES` (11, the debounce) of its hit: both engines
 then call `powerRecontact` instead of hitting afresh (before, the next contact frame of a jump into the ball redid the hit
@@ -253,7 +268,7 @@ sets `PowerState::heavy` only for an attack (protocol 14, again since 22 after 1
 `onTheRun`): from the front zone (`HEAVY_FRONT` 0.4 of the half next to the net) a ball rising at most
 `HEAVY_FRONT_ANGLE` (about 30 degrees), further back at most `HEAVY_BACK_ANGLE` (about 15 degrees); the stomp's
 lift and the koloss's own next touch are normal balls; the team bot spikes as a koloss from `KOLOSS_SPIKE_BEHIND` behind the ball at
-`KOLOSS_SPIKE_Y`. The next touch by an opponent is `heavyReceive` (a teammate's touch only clears it; protocol 19 to 21 kept it heavy) (since protocol 15 the result keeps at least `HEAVY_KEEP` 0.55 of the normal receive's rise and forward speed and never falls steeper than it, so a touched heavy ball is never dead); 0.85 of its normal hit plus `HEAVY_CARRY` 0.55
+`KOLOSS_SPIKE_Y`. The next touch by an opponent is `heavyReceive` (a teammate's touch keeps it heavy, protocol 19 to 21 and again since 23; 22 and before 19 it only cleared it) (since protocol 15 the result keeps at least `HEAVY_KEEP` 0.55 of the normal receive's rise and forward speed and never falls steeper than it, so a touched heavy ball is never dead); 0.85 of its normal hit plus `HEAVY_CARRY` 0.55
 of the incoming ball speed; the power key in the air is the stomp, `STOMP_SPEED` down, and its landing (`FX_STOMP`)
 lifts a ball within `STOMP_REACH` and `STOMP_LOW` on its side to `STOMP_LIFT`, once per rally, `powerStomp`;
 since protocol 17 both scale with `stompReach`, since protocol 20 from the impact speed (`PowerState::stompSpeed`, the
@@ -268,7 +283,70 @@ the bots' dash planner); after a smash `orbs` keeps the ones it used until the s
 the smash's effect by them, `smashLevel`: more sparks, bigger shock waves, a longer impact frame, a wider and longer
 trail, with all three an electric ring, sparks and lightning round the flying ball); the renderer draws them circling, a new one popping in (`orbsShown`,
 `orbSpread`, `orbPop`), and with all three the electricity inside (`blitzInside` intense)). Speed and jump
-changes apply only while a rally runs, so the Lua bots line up for the serve as before. `PowerState` (4 bytes in
+changes apply only while a rally runs, so the Lua bots line up for the serve as before.
+Hit-stop (protocol 25): a power hit asks for frames in which the whole game stands still (`powerHitstop`, after
+`powerHit`, `powerHeavy`, `heavyReceive`: `HITSTOP_SMASH` 4 / 8 / 13 by the orbs, `HITSTOP_SWIFT` 2, `HITSTOP_SPIKE` 4,
+`HITSTOP_RECEIVE` 5, `HITSTOP_LIFT` 3 for a stomp lifting the ball); the team engine keeps it in `State::hitstop` (sent
+with the state) and `Match::step` only counts the frame down while it lasts; a press of jump, dash or power in it
+(new against `State::input`) is kept in `State::buffered` (sent too) and added to the first frame after it, so no one
+loses an input to someone else's power hit; held keys simply act on that frame. The classic engine keeps it in
+`PhysicWorld` (`PhysicState::hitstop`) and `DuelMatch::step` holds the rules too (their touch timers), with the same
+buffer (`mUsedInput`, `mBufferedInput`). It is part of the simulation, so it is the same for prediction, the server and
+replays. The renderer gets it as `CourtView::hitstop`: the ball (and a hitter shown in the effect,
+`FxChannel::impactBlob`) shakes along the hit's direction (`hitDir`: the effect's, or the ball's new way when the
+freeze starts). A blitz smash's hit-stop has phases by the game's frames (`FxChannel::hitTotal` against
+`CourtView::hitstop`, so the same at any screen rate): the impact frame in negative (white, the smasher and the ball
+black in a jagged hit spark; one frame, two from two orbs), then the court dark while the charge gathers (sparks drawn
+in, more and more bolts, the glow growing; with three orbs lightning from the sky); its burst (`smashBurst`: shock
+waves, sparks along the shot, smoke, speed lines) waits for the release (`pendingBurst`), and all else on the court
+(particles, rings, lines) holds still in a hit-stop. The heavy shake (held through the hit-stop), the flash, the zoom
+punch and the push all start at the contact and are spent in the freeze; when it ends everyone has to read the ball, so they are cut down (`trauma` at most 0.3, `flash` 0.25, a
+small nudge along the shot), and only a ring and the speed lines behind the ball let it go; a stomp's shake in play
+is at most 0.5. The power sounds (`state/PowerSounds.h`, `data/sounds/power_*.wav` made by `tools/powersounds.py`,
+numpy and scipy) come from the states as drawn (`GameState::presentGame`, `LocalTeamState`,
+`TeamOnlineState::playSounds`): a new effect (`fx`, `fxAge` as for the renderer) or a flag turning on (`stomping`,
+`heavy`, an orb more, `charged` again). What hits the ball or the ground is heard by all; a blob's own moves and
+what only tells a player about their own power (a springer's air jump and hover, an orb more, the smash back) only
+by that player on their own device (`mine`: a local seat with a player, the online seat `mySeat`, the classic sides
+`ownSide`; never in a replay). The hover's sound lasts as long as the hover (`powerHover`, as the renderer's air
+cushion): started with `SoundManager::startSound` (an id) and ended early with `fadeOut` (0.15 s, mixed in small
+pieces each quieter, no click). A smash's sound is timed to its
+hit-stop (`FPS` 75 in the script). The style is epic, not arcade and not a wash of noise: each hit a punch heard on
+any speaker (`thump`, a sine falling to ~50 Hz), a crack, for the koloss stone (`knock`) and its `growl`; the
+blitz's power energy charging (`roar`, a deep rising doubled saw) and going off (`blast`), with a `rumble`;
+whooshes only where air moves; crackle only where it means something (`settle`: the rubble after a stomp, the
+static after a smash); a small room; the files peak at 0.6 after a smooth limiter (`limit`), because the sounds
+playing are summed and clipped. Stereo (config `stereo_sound`, "stereo" in the options, `SoundManager::setStereo`):
+`playSound` and `startSound` take a pan (-1 left .. 1 right); `SoundManager::panOf(x, width)` gives it for a place on
+the court, `PAN_WIDTH` 0.3 at the edges (the other ear about 4.5 dB quieter there: clear, never one-sided). The power sounds are at their blob (`PowerSounds::step`'s
+pan, its own player's sounds too: they are still where the blob is), the ball hits where the ball is (team states)
+or hit (`GameState`); the rest (whistle, menus, stage, finale) in the middle. For 16 bit stereo (asked for, and what
+SDL gives here) `handleCallback` mixes itself: each sound with an equal power gain per ear (the middle as loud as
+before, the same loudness anywhere), a fade per sample, all summed in floats and clipped once; another format falls
+back to `SDL_MixAudioFormat` without placing. A hidden run takes `HIDDEN_AUDIO` as its SDL audio driver (default
+dummy; `disk` with `SDL_DISKAUDIOFILE` writes the mix to a file, to check it). The ambience (`Ambience`, owned by
+`BlobbyApp` and stepped after each state step, so it goes on across the states; files from `tools/ambiencesounds.py`,
+which downloads its recordings into `build/ambience-src` and cuts them, and makes the stage's: credits in AUTHORS)
+plays what the picture shows. `setBackground` (at the start, from the options) tells it the background chosen:
+strand1 is the stadium, any other the palm beach. At the beach: the beach loop (30 s, seamless: recorded waves in
+three distances, darkened, overlapping, over a surf, in the open air) and gulls at random times and pans, no crowd
+(`point` and `win` cheer only at the stadium). At the stadium: the murmur (in the menus at 0.3). The main menu's
+own pictures (nightly: a camera over both, fading from one to the other) are heard as they are seen: its states
+pass `RenderManager::menuStadium()` (how much of the stadium is in view, in the fade too) to `menu()` each frame,
+the beach and the murmur crossfading with it. The lineup (`MatchStage::draw`'s states) calls `lineup()` each frame:
+its stage alone (`amb_stage.wav`, made: a breathing drone, a heartbeat at 90 bpm, risers, electric buzz and
+sparks). `lineup(count)` takes `MatchStage::countSeconds()` (seconds since START): with START `stage_charge.wav`
+plays once (3 s, into the FIGHT; faded if START is taken back) and `amb_stage_hot.wav` (the heartbeat at 180 bpm, the
+drone open wider, crackling) crossfades in over the countdown; at 3.15 s both stage loops fade out in 0.35 s (the
+rush). A state showing a match or its finale calls `inMatch()` each frame; at the stadium two crowd loops play
+then, the murmur and the caught up one, their mix by `max(rally, surge)`: the rally's touches (`touch`, from 3 to 14), a big moment's surge
+(`moment`: `PowerSounds`' `Audio::moment` at a two or three orb smash, a big stomp, a heavy receive; a ball faster
+than 17 received by the other side), dying away in 3.5 s. A point (`point`: team `Event::POINT`, a classic score
+going up) cheers, big after 8 touches or within 2.5 s of a big moment; `win` roars. The team states pass their events
+and the state before them to `crowdOf`; online the predicted ones, as for the sounds. The loops are `startLoop`
+sounds (wrapping in the mixer, their gain gliding to `setLoopVolume`'s at 1 a second, restarted by `Ambience` when not
+`playing`, as after unmuting); all of it is `ambient`, under `setAmbience` (config `ambience_volume`, the options'
+"ambience" button: 100, 75, 50, 25 %, off). `PowerState` (4 bytes in
 the team state since protocol 17; in `PhysicState` for the classic engine) carries the visual event (`fx`, `fxAge`) for the effects
 in `RenderManagerSDL::drawCourt`. Each character's look: `blobTexture(set, frame, colour, shadow, power)` bakes it into the coloured
 blob (`decorateBlob`: SPRINGER's headband, KOLOSS's cracks, painted on the blob's own pixels so they squash, lean
@@ -362,8 +440,10 @@ list on its tag (PLAYER 2, CPU - BEGINNER .. EXPERT), each with its character (a
 touches per side (1-10, no limit), rule set, dash (OFF/BOTH/LEFT/RIGHT, the cog: the DASH view). MODE (config.xml
 `local_mode`) picks 1 VS 1, the classic `LocalGameState`, or 2 VS 1 / 1 VS 2 / 2 VS 2: `LocalTeamState`, a `team::Match`
 stepped here, the human seats from their own controls (`teamInput`, shared with the online game), the others by `team::Bot`
-(strength 0..4 is bot level 4..0), drawn by `drawTeamMatch` (also the online game's court and score); then POINTS TO WIN
-(`local_points`) replaces the rule set. Seats by role: player 1 and the opponent in front, the teammate (`local_mate`) and
+(strength 0..4 is bot level 4..0), drawn by `drawTeamMatch` (also the online game's court and score). POINTS TO WIN
+(`local_points`, 1, 2, 5 .. 25, also written to `scoretowin` for the 1 vs 1's `DuelMatch`; a rule set may change it, as
+firewall does) in every mode; the win needs a lead of `min(2, points)`, so 1 point is the first point (team protocol 24,
+`FallbackGameLogic`, default.lua and classic.lua); the blitz rule set (2 points) is gone, 2 points plays like it. Seats by role: player 1 and the opponent in front, the teammate (`local_mate`) and
 the second opponent (`local_opponent2`) behind, each PLAYER 2 or a CPU strength (PLAYER 2 on one seat at most), each with a
 character (`power_left/right/mate/opponent2`). `MatchSetupState::savedMatch` makes the saved match, for START in the main menu.
 START counts 3, 2, 1,
@@ -377,3 +457,43 @@ play it with the chosen blobs, court length, touches and dash (rebuilt when one 
 (`Setup::preview`); LINEUP goes back. A room has PREVIEW too: its match with a bot on every seat, on this client
 only (`DemoMatch`, shared by both). START and CANCEL both keep the choice; START in the main menu plays with it
 directly. Options, GAME RULES (`RulesState`) keeps the sliders for the exact length.
+
+The end of a match (`Finale`, `state/Finale.cpp`; the classic game's states in nightly only: `GameState::stepFinale`,
+`LocalGameState`, `NetworkGameState`'s PLAYER_WON; the team states `LocalTeamState` and `TeamOnlineState`, where the
+chat stays under it): `start` takes the court as last drawn (a `CourtView`: `viewOf`, `Finale::classicView`), the
+ball's speed at the landing, the players and the headline; from then on the finale draws, not the game. It plays the
+rest itself (engine-free, the same online): the ball bounces out (gravity, a damped bounce, off the blobs' two spheres),
+the blobs finish their jumps, all at a rate that is 0 for the hit, then 0.11 until 2.1 s and back to 1 by 2.6 s
+(`CourtView::timeScale` slows the particles too). The camera is `CourtView::camZoom` and `camFocus`
+(`RenderManagerSDL::drawCourt` copies the world texture so that the focus is in the middle): onto the ball, over to
+the winners at 2 s, at 3.05 s the rush (zoom times 1 + 4.5 rush^2.2) with white over all, the stage at 3.55 s
+(`RenderManager::whiteIn`); a click or Escape after 0.3 s jumps to the rush. Events are stage events with their own
+ids, sent again for a second: `SE_TOUCHDOWN` (the hit's crater, rings, sand and sparks), on the stage `SE_LAND`,
+`SE_BURST`, `SE_SLAM`. The stage is the lineup's (a `CourtView` with `stage` set, drawn by `IMGUI::doCourtPreview`, fx
+channel 150, the rectangle zoomed slowly in, kicked at the slam), lit in the winners' colours, `embers` 1.6 times as
+many: the winners in front stand in the lineup's idles (`stageIdle`, `neckCrack`, shared with `MatchStage::draw`), from
+the headline's slam powered up (`blobCharge` beating with it, trembling); the beaten
+ones lie behind (tilted 86 degrees about the feet, dark, twitching now and then). `step` returns the button pressed
+(`Finale::COG`: the cog); no buttons: drawn only, for a prompt over it. Its sounds: `finale_rush.wav` is made by
+`tools/finalesounds.py` (with `stagesounds.py`'s helpers); `finale_touchdown.wav` (a slam, the energy draining, a long rumble; its own seed),
+`finale_game.wav` (GAME!, at 0.7 under the boom),
+`finale_land.wav` (a winner landing), `finale_victory.wav` and `finale_defeat.wav` (the headline) by
+`tools/pointsounds.py`. `start`'s `mySide` (the device's side, -1 none of its own) picks them: won (or watching) the
+victory, else the defeat. On the stage the states call `Ambience::afterMatch(Finale::won())`, not `inMatch()`:
+`amb_after_win.wav` (a warm major pad breathing, embers) or `amb_after_lose.wav` (a low minor pad, a cold wind, a
+far rumble), made by `tools/ambiencesounds.py`; not the beach, the crowd or the lineup's tension. The court's events share
+one rising id (`nextCourtEventId`), the renderer handling each once.
+
+A point (team matches: `PointShow`, the state's `mPoints`; its sounds mixed from CC0 recordings by
+`tools/pointsounds.py`, which downloads them into `build/ambience-src`): `PointShow::sound` plays `point_win.wav` (1.0) for this
+device's side, `point_lose.wav` (0.9) for the other (none of its own: `point_win` at 0.75), at the ball; `point` adds
+`SE_POINT` or `SE_POINT_LOST` where the ball came down (won: a flash, a shake, a ring in the scorers' colour, sparks;
+lost: a dull shake, a dark ring, dull sand, no flash), given again for half a second, and the score's flash (0.7 s, in
+the scorers' colour, `drawTeamMatch`). Online it follows the confirmed score, as the whistle does (a jump of more
+than a point, joining late, plays nothing). The classic matches too (`GameState`, by `ownSide`, the scorer's colour): their
+hits go to `RenderManager::setCourtEvents`. `PointShow` is in `state/PointShow.h`. A point by a
+mistake with the ball in the air (a double touch, too many touches) sets `StageEvent::air`: the hit is a burst at the
+ball (`airHit`), nothing on the sand; the touchdown the same. (The SDL renderer draws every
+classic match as a `CourtView` with `drawCourt`, as the team games: `drawGame` builds the view, and on the normal
+800 court adds the mouse marker and, without a back button, the flag. Its old sprite path, the original game's, is
+gone; the OpenGL renderer, not used in nightly, still has its own.) The winning point is the finale's.

@@ -1,5 +1,6 @@
 __AUTHOR__ = "chameleon"
 __TITLE__  = "Crazy Volley - The Double"
+__DESCRIPTION__ = "Exactly two touches per side: a single touch is a mistake too."
 function OnBallHitsPlayer(player)
 	local opp = opponent(player)
 	if touches(player) > 2 then

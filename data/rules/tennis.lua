@@ -1,5 +1,6 @@
 __AUTHOR__ = "chameleon"
 __TITLE__  = "Crazy Volley - Tennis"
+__DESCRIPTION__ = "One touch per side, and the ball may bounce once on your side before it."
 
 -- left/right ground hits
 lgh = 0

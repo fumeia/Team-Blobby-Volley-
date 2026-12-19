@@ -16,3 +16,19 @@ New beach image: Richard Bertrand (Mail: ricbertrand@hotmail.com)
 Special Thanks:
 ---------------
 Daniel Skoraszewsky (Mail: skoraszewsky@t-online.de)
+
+-------
+Sounds:
+-------
+Crowd: Gregor Quendel, "Free Crowd Cheering Sounds", CC-BY 4.0
+       https://opengameart.org/content/free-crowd-cheering-sounds (www.gregorquendel.com)
+Waves: jasinski, "alkaibeach", and transitking, "wavesound" (from freesound.org, cut on OpenGameArt), CC0
+       https://opengameart.org/content/beach-ocean-waves
+       https://opengameart.org/content/water-waves
+Gulls: "Solo Seagull Sound Effects", CC0
+       https://opengameart.org/content/solo-seagull-sound-effects
+(cut and mixed into data/sounds/amb_*.wav and crowd_*.wav by tools/ambiencesounds.py)
+Points: qubodup, "Impact", CC0 (https://opengameart.org/content/impact);
+        "Metal Clang Explosions Zing" (PSIndustrializer), CC0 (https://opengameart.org/content/metal-clang-explosions-zing);
+        "4 Metal Dings/Rings", CC0 (https://opengameart.org/content/4-metal-dingsrings)
+(mixed into data/sounds/point_win.wav and point_lose.wav by tools/pointsounds.py)

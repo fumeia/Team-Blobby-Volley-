@@ -79,6 +79,7 @@ private:
 
 	std::shared_ptr<RakClient> mClient;
 	PlayerSide mOwnSide;
+	bool ownSide(int side) const override { return side == mOwnSide; }
 	PlayerSide mWinningPlayer;
 
 	// Chat Vars

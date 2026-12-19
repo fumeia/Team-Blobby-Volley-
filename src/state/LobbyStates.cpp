@@ -40,6 +40,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "UserConfig.h"
 #include "GenericIO.h"
 #include "GameLogic.h"
+#include "TeamStates.h"
+#include "InputManager.h"
 
 LobbySubstate::~LobbySubstate() = default;
 
@@ -170,7 +172,7 @@ void LobbyState::step_impl()
 
 					// points
 					int points = config->getInteger( "scoretowin" );
-					std::array<unsigned, 8> scores{2, 5, 10, 15, 20, 25, 40, 50};
+					std::array<unsigned, 9> scores{1, 2, 5, 10, 15, 20, 25, 40, 50};
 					auto closest_score = std::min_element( scores.begin(), scores.end(),
 									[points](int a, int b){ return std::abs(a-points) < std::abs(b-points); } );
 					mPreferedScore = std::distance( scores.begin(), closest_score );
@@ -217,6 +219,13 @@ void LobbyState::step_impl()
 	imgui.doImage(GEN_ID, Vector2(400.0, 300.0), "background");
 	imgui.doOverlay(GEN_ID, Vector2(0.0, 0.0), Vector2(800.0, 600.0));
 	imgui.doInactiveMode(false);
+	if (mSubState)
+		mSubState->exitPressed = getInputMgr().exit();
+	if (mLobbyState == ConnectionState::CONNECTED && mSubState && mSubState->takesScreen())
+	{
+		mSubState->step( imgui, mStatus );
+		return;
+	}
 
 	// server name
 	imgui.doText(GEN_ID, Vector2(400 - 12 * std::strlen(mInfo.name), 20), mInfo.name);
@@ -300,6 +309,29 @@ LobbyMainSubstate::LobbyMainSubstate(std::shared_ptr<RakClient> client,
 #define GEN_ID imgui.getNextId()
 void LobbyMainSubstate::step(IMGUI& imgui, const ServerStatusData& status)
 {
+	// the rule list: the server's rule sets (by title; what they do from the local scripts of the same title)
+	if (mRuleList)
+	{
+		std::vector<RuleChoice> rules;
+		for (size_t k = 0; k < status.mPossibleRules.size(); ++k)
+		{
+			RuleChoice c;
+			c.name = status.mPossibleRules[k];
+			c.author = k < status.mPossibleRulesAuthor.size() ? status.mPossibleRulesAuthor[k] : "";
+			c.about = mRuleAbout.count(c.name) ? mRuleAbout[c.name] : (mRuleAbout[c.name] = ruleAboutByTitle(c.name));
+			rules.push_back(c);
+		}
+		const int r = drawRuleList(imgui, rules, (int)mChosenRules, exitPressed);
+		if (r != -1)
+		{
+			if (r >= 0)
+				mChosenRules = (unsigned)r;
+			mRuleList = false;
+			imgui.resetSelection();
+		}
+		return;
+	}
+
 	// player list
 	std::vector<std::string> gamelist;
 	gamelist.push_back( imgui.getText(TextManager::NET_OPEN_GAME) );
@@ -414,6 +446,13 @@ void LobbyMainSubstate::step(IMGUI& imgui, const ServerStatusData& status)
 		if(imgui.doButton(GEN_ID, Vector2(435, 170), imgui.getText(TextManager::NET_RULES_TITLE) ))
 		{
 			mChosenRules = (mChosenRules + 1) % status.mPossibleRules.size();
+		}
+		// the ?: every rule set of the server with what it does
+		if (!status.mPossibleRules.empty() && imgui.doButton(GEN_ID,
+				Vector2(435 + imgui.getText(TextManager::NET_RULES_TITLE).size() * FONT_WIDTH_NORMAL + 12, 170), "?"))
+		{
+			mRuleList = true;
+			imgui.resetSelection();
 		}
 		std::string rulesstring = status.mPossibleRules.at(mChosenRules) + imgui.getText(TextManager::NET_RULES_BY);
 		rulesstring += status.mPossibleRulesAuthor.at(mChosenRules);

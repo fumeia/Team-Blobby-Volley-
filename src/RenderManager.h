@@ -76,14 +76,29 @@ struct CourtView
 	int boltFrom = -1, boltTo = -1;
 	struct Plate { Vector2 center; float w, h; Color col; float alpha; };
 	std::vector<Plate> plates;            // slanted banners (behind names, behind START)
-	enum StageEventKind { SE_LAND, SE_BOOT, SE_BURST, SE_SLAM, SE_COUNT, SE_FIGHT };
-	struct StageEvent { StageEventKind kind; int blob; Vector2 pos; Color col; unsigned id; };   // id: 0 if left out
+	// SE_TOUCHDOWN: the winning point lands (the court: the ball's impact, in col)
+	// SE_POINT: a point for this device's side (or, with none of its own, any), where the ball came down, in the
+	// scorers' colour: a flash, a ring, sparks. SE_POINT_LOST: one for the other side: a dark ring, dull sand, no flash
+	enum StageEventKind { SE_LAND, SE_BOOT, SE_BURST, SE_SLAM, SE_COUNT, SE_FIGHT, SE_TOUCHDOWN, SE_POINT, SE_POINT_LOST };
+	// id: 0 if left out; air (false if left out; a point, the touchdown): the ball did not come down, a blob made a mistake (a double
+	// touch, too many touches): the hit up at the ball, nothing on the sand
+	struct StageEvent { StageEventKind kind; int blob; Vector2 pos; Color col; unsigned id; bool air; };
 	// what happened lately: dust, bursts, shakes, flashes. Each has its own id (rising) and is handled once: they
 	// are given again for a while, so that none is lost when a frame is not drawn
 	std::vector<StageEvent> events;
 	// effects that last some frames (particles, the smash trail, shaking) are kept per channel:
 	// 0 = the match on screen, others = previews
 	int fxChannel = 0;
+	// the camera (the finale): zoomed in this much on camFocus (world coordinates), kept inside the court
+	float camZoom = 1;
+	Vector2 camFocus{400, 300};
+	// how fast the effects run (slow motion: below 1)
+	float timeScale = 1;
+	// the stage's embers rising from the floor: this many times as many
+	float embers = 1;
+	// hit-stop (team/Power.h powerHitstop): frames the game still stands still after a power hit; what was hit
+	// shakes in it
+	int hitstop = 0;
 };
 
 // Text definitions
@@ -192,6 +207,9 @@ class RenderManager : public ObjectCounter<RenderManager>
 		virtual void drawTitle(Vector2 center) { drawImage("gfx/titel.bmp", center); }
 		// the menu's backdrop: here the background as it is; a renderer may move over the wide pictures
 		virtual void drawMenuBackground() { drawImage("background", Vector2(400, 300)); }
+		/// how much the menu background now shows the stadium (0 the palm beach .. 1, between them in its fade);
+		/// below 0: it shows the background chosen (no camera of its own)
+		virtual float menuStadium() const { return -1.f; }
 		virtual void drawBigText(const std::string& text, Vector2 center, float height, Color col, float alpha,
 			Color glowCol, float glow) {};
 
@@ -208,6 +226,8 @@ class RenderManager : public ObjectCounter<RenderManager>
 
 		// Draws the game
 		virtual void drawGame(const DuelMatchState& gameState) = 0;
+		/// the classic court's events for the next drawGame (a point's hit: PointShow)
+		virtual void setCourtEvents(const std::vector<CourtView::StageEvent>& events) { (void)events; }
 
 		// Draws a court of any length; dest = where on the 800x600 screen (null = whole screen)
 		virtual void drawCourt(const CourtView& view, const SDL_Rect* dest = nullptr) {};

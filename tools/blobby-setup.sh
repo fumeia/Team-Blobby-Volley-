@@ -107,7 +107,7 @@ install)
 	<var name="maximum_clients" value="$MAX"/>
 	<var name="name" value="$NAME"/>
 	<var name="description" value="${DOMAIN:-Blobby Volley 2}"/>
-	<var name="rules" value="default.lua classic.lua back_defence.lua one_hit_wonder.lua the_double.lua blitz.lua firewall.lua sticky_mode.lua jumping_jack.lua tennis.lua"/>
+	<var name="rules" value="default.lua classic.lua back_defence.lua one_hit_wonder.lua the_double.lua firewall.lua sticky_mode.lua jumping_jack.lua tennis.lua"/>
 </userconfig>
 XML
   chmod 644 "$CONF"

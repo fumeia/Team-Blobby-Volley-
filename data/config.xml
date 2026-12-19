@@ -21,6 +21,8 @@
 	<var name="gamefps" value="75"/>
 	<var name="global_volume" value="1.000000"/>
 	<var name="mute" value="false"/>
+	<var name="stereo_sound" value="true"/>
+	<var name="ambience_volume" value="1.000000"/>
 	<var name="scoretowin" value="15"/>
 	<var name="showfps" value="false"/>
 	<var name="blood" value="false"/>

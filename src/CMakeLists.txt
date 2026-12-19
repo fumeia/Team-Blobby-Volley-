@@ -55,6 +55,8 @@ set (blobby_SRC ${common_SRC} ${inputdevice_SRC}
 	IMGUI.cpp IMGUI.h
 	Updater.cpp Updater.h
 	state/TeamStates.cpp state/TeamStates.h
+	state/Finale.cpp state/Finale.h state/PowerSounds.h
+	state/PointShow.cpp state/PointShow.h
 	InputDevice.h
 	InputManager.cpp InputManager.h
 	LocalInputSource.cpp LocalInputSource.h
@@ -64,6 +66,7 @@ set (blobby_SRC ${common_SRC} ${inputdevice_SRC}
 	RenderManagerNull.cpp RenderManagerNull.h
 	ScriptedInputSource.cpp ScriptedInputSource.h
 	SoundManager.cpp SoundManager.h
+	Ambience.cpp Ambience.h
 	Vector.h
 	replays/ReplayPlayer.cpp replays/ReplayPlayer.h
 	replays/ReplayLoader.cpp

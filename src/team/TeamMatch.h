@@ -109,6 +109,10 @@ struct State
 	// a teammate hits with it too, times its own (Power.h powerCarry); in hundredths (100: none), from boostSlot's hit
 	int boost = 100;
 	int boostSlot = -1;
+	// hit-stop: frames the game still stands still after a power hit (Power.h powerHitstop); the presses of jump,
+	// dash and power in it (Input bits, new against the input before it) are kept for the first frame after it
+	int hitstop = 0;
+	uint8_t buffered[MAX_SLOTS] = {0, 0, 0, 0};
 };
 
 class Match

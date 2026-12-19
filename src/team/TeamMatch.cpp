@@ -87,8 +87,9 @@ void Match::handleBlob(int i, const Input& in)
 	if (p == POWER_SPRINGER && hadAirJump && !b.power.airJump && !ground)
 		dashRecharge(b.dash);
 	// KOLOSS: a landing stomp bounces a low ball near it up
-	powerStomp(b.power, p, b.pos, mS.ballPos, mS.ballVel,
-		(mS.ballPos.x < mSet.width / 2) == (b.side == SIDE_LEFT), mS.running && mS.ballValid);
+	if (powerStomp(b.power, p, b.pos, mS.ballPos, mS.ballVel,
+		(mS.ballPos.x < mSet.width / 2) == (b.side == SIDE_LEFT), mS.running && mS.ballValid))
+		mS.hitstop = std::max(mS.hitstop, HITSTOP_LIFT);
 	if (in.up)
 	{
 		if (ground)
@@ -170,9 +171,10 @@ bool Match::hitBall(int i)
 	if (mS.ballValid)
 	{
 		const float own = powerHit(b.power, p, mS.running, b.pos.y < GROUND_PLANE_HEIGHT, running);
-		// a teammate's power hit stays with the ball and stacks with this one (not the own again: a lone blob
-		// hits as before); from the opponents it starts afresh
-		const bool mate = mS.running && mS.boostSlot >= 0 && mS.boostSlot != i && mS.blob[mS.boostSlot].side == b.side;
+		// a teammate's power hit stays with the ball and stacks with this one, if this is a power hit too (a
+		// plain touch hits as any, and the ball's speed is gone: it does not pass round the team); not the own
+		// again (a lone blob hits as before); from the opponents it starts afresh
+		const bool mate = mS.running && own > 1.f && mS.boostSlot >= 0 && mS.boostSlot != i && mS.blob[mS.boostSlot].side == b.side;
 		mS.boost = powerCarry(own, mate ? mS.boost : 100);
 		mS.boostSlot = i;
 		speed *= mS.boost / 100.f;
@@ -181,18 +183,23 @@ bool Match::hitBall(int i)
 	// KOLOSS: only a spike makes the ball heavy (Power.h powerHeavy), a new touch decides afresh
 	powerHeavy(b.power, p, mS.ballValid && mS.running, b.pos.y < GROUND_PLANE_HEIGHT, mS.ballVel,
 		b.side == SIDE_LEFT ? 1.f : -1.f, std::fabs(b.pos.x - mSet.width / 2), mSet.width / 2);
-	// a heavy ball from an opposing koloss: the receive keeps part of its speed; a teammate's touch only
-	// takes the weight off
+	// a heavy ball from an opposing koloss: the receive keeps part of its speed; a teammate's touch keeps it
+	// heavy (the koloss's weight and a blitz's smash go over together, stacked)
 	for (int j = 0; j < mS.slots; ++j)
 		if (j != i && mS.blob[j].power.heavy)
 		{
-			if (mS.ballValid && mS.running && mS.blob[j].side != b.side)
+			if (mS.blob[j].side == b.side && mS.ballValid && mS.running)
+				continue;
+			if (mS.ballValid && mS.running)
 				mS.ballVel = heavyReceive(mS.blob[j].power, b.power, mS.ballVel, incoming);
 			mS.blob[j].power.heavy = false;
 		}
 	mS.ballPos += mS.ballVel;
 	if (mS.ballValid)
 		onHit(i, intensity);
+	// a power hit: the game stands still for a moment
+	if (mS.ballValid && mS.running)
+		mS.hitstop = std::max(mS.hitstop, powerHitstop(b.power, p));
 	return true;
 }
 
@@ -210,9 +217,11 @@ void Match::onHit(int i, float intensity)
 	int side = b.side;
 	mEvents.push_back({Event::HIT, (int8_t)i, (int8_t)side, intensity});
 
-	// serve toss, like in volleyball: the server's first touch only throws the ball
-	// up. It does not count as a touch, and the server may hit it again right away.
-	if (!wasRunning && i == slotOf(mS.servingSide, mS.server[mS.servingSide]))
+	// serve toss, like in volleyball: the first touch only throws the ball up. It does not count as a touch, and
+	// the same blob may hit it again right away. Whoever of the serving team makes it: the ball hangs in the back,
+	// where the one whose turn it is not may well stand (before, its next touch was a double touch, unless the ball
+	// came off the wall)
+	if (!wasRunning && side == mS.servingSide)
 	{
 		mS.touches[0] = mS.touches[1] = 0;
 		mS.lastTouch = i;
@@ -246,8 +255,9 @@ void Match::fault(int side, Event::Type why, int slot)
 		mS.server[other] = (mS.server[other] + 1) % std::max(1, teamSize(other));
 		mS.servingSide = other;
 	}
-	int a = mS.score[0], c = mS.score[1];
-	if ((a >= mSet.scoreToWin && a >= c + 2) || (c >= mSet.scoreToWin && c >= a + 2))
+	// ahead by two (by one when one point wins)
+	const int a = mS.score[0], c = mS.score[1], lead = std::min(2, mSet.scoreToWin);
+	if ((a >= mSet.scoreToWin && a >= c + lead) || (c >= mSet.scoreToWin && c >= a + lead))
 	{
 		mS.winner = a > c ? SIDE_LEFT : SIDE_RIGHT;
 		mEvents.push_back({Event::WIN, -1, (int8_t)mS.winner, 0});
@@ -390,9 +400,20 @@ void Match::serve()
 void Match::step(const Input* in)
 {
 	mS.frame++;
+	// hit-stop: everything stands still; a press of jump, dash or power in it is not lost but kept for the first
+	// frame after it (as a fighting game buffers it), for every player alike
+	const uint8_t PRESS = 4 | 8 | 32;   // up, dash, power (Input::bits)
+	if (mS.hitstop > 0)
+	{
+		mS.hitstop--;
+		for (int i = 0; i < mS.slots; ++i)
+			mS.buffered[i] |= in[i].bits() & ~mS.input[i] & PRESS;
+		return;
+	}
 	for (int i = 0; i < mS.slots; ++i)
 	{
-		Input x = mS.winner >= 0 ? Input() : in[i];
+		Input x = mS.winner >= 0 ? Input() : Input::fromBits(in[i].bits() | mS.buffered[i]);
+		mS.buffered[i] = 0;
 		mS.input[i] = x.bits();
 		handleBlob(i, x);
 		if (mS.blob[i].squish > 0) mS.blob[i].squish--;

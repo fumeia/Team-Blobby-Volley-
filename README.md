@@ -23,14 +23,16 @@ This fork is not made by them and is not supported by them.
   AGAIN after a match) plays with the saved settings and blobs; the cog next to it opens NEXT
   MATCH first, the one screen before a match: a live preview of the match as set up, both
   players with their blobs (and the opponent: PLAYER 2 or a CPU strength), court length,
-  touches, rule set and dash. The exact court length: Options, GAME RULES; also for each new
+  touches, points to win (1, 2, 5 to 25; ahead by two, so 1 is the first point and 2 is 2:0 or two ahead after), rule set and dash.
+  The ? next to a rule set chooser (here, in GAME RULES and in the classic online lobby), or a click on the rule set's
+  name (the arrows step), lists the rule sets: a click on one picks it, and the one under the mouse or selected shows what it does. The exact court length: Options, GAME RULES; also for each new
   room on the team server.
 - One room list for every game: ONLINE GAME or LAN GAME, pick a server, then its rooms
   (1 vs 1, 2 vs 1, 2 vs 2). Whoever makes a room sets its court length, touches and dash.
   CLASSIC 1 VS 1 opens the server's classic lobby (standard rules), where older versions play;
   a server without team games opens it directly.
   ADD SERVER enters an address, which is remembered.
-- Serve toss: the serving blob's first touch only throws the ball up and does not count.
+- Serve toss: the serving team's first touch only throws the ball up and does not count.
 - Dash: a short fast move (also in the air) in the last direction pressed, with a trail, in every
   mode, in local games and rooms on the team server. GAME RULES, NEXT MATCH and the new-room
   screen: DASH OFF (default), BOTH, LEFT or RIGHT side; the cog next to it opens the DASH view:
@@ -51,8 +53,8 @@ This fork is not made by them and is not supported by them.
   (PLAYER 2 or a CPU of a strength, on its tag), the characters, the rules in the sky, the countdown.
   PREVIEW shows the match as set up instead, played by CPUs, with all the controls over it
   (in an online room too: every seat played by a bot, only on your screen).
-  MODE: 1 VS 1 (the classic game, by its rule set), or a team match on this device, 2 VS 1, 1 VS 2 or 2 VS 2
-  (to its POINTS TO WIN): player 1 and at most PLAYER 2 on one of the other seats, each with its own controls,
+  MODE: 1 VS 1 (the classic game, by its rule set), or a team match on this device, 2 VS 1, 1 VS 2 or 2 VS 2,
+  each to its POINTS TO WIN: player 1 and at most PLAYER 2 on one of the other seats, each with its own controls,
   the rest CPUs. START in the main menu and PLAY AGAIN play the mode last chosen.
 - Blob characters: for local matches on NEXT MATCH, online on your own seat card in the room (the host: the bots' too); a click on its name picks the next one. NORMAL: no power. SPRINGER: jumps 15 % higher
   and once more in the air by pressing jump again, about three quarters of a jump (on the way up it adds to the jump, up to as high
@@ -63,8 +65,10 @@ This fork is not made by them and is not supported by them.
   faster, and a real attack makes the ball heavy: a spike near the net that goes flat or down (at most about 30
   degrees up), or from further back a hard flat drive (at most about 15 degrees up). The next opponent to touch a heavy
   ball keeps part of its speed, so a spike received from above goes out low and a drive pushes the
-  receive on, but a receive that touches the ball still goes up and forward. Other hits are normal, and a teammate's touch takes the weight off; the faster the heavy ball comes, the harder it pushes. Jumping, running or dashing into a heavy ball still feels the weight: the push into it counts only in part.
-  A team's power hits stay with the ball: a teammate's next touch hits with the smash, heavy hit or swift hit before it, times its own (a koloss's hit in the air then a smash: 1.54 times as fast), up to 1.8 times the normal speed. The power key in the air stomps: it dives down, and its landing
+  receive on, but a receive that touches the ball still goes up and forward. Other hits are normal, and a teammate's touch keeps the ball heavy for the opponents; the faster the heavy ball comes, the harder it pushes. Jumping, running or dashing into a heavy ball still feels the weight: the push into it counts only in part.
+  A team's power hits stack: a teammate's power hit (a smash, a koloss's hit in the air, a swift hit) right after one
+  hits with both (a koloss's hit in the air then a smash: 1.54 times as fast, and heavy if the koloss's hit was), up to
+  1.8 times the normal speed; a plain touch hits as any, and the ball's extra speed is gone. The power key in the air stomps: it dives down, and its landing
   bounces a low ball next to it back up (once per rally); the faster it hits the ground (from higher, or out of a down dash),
   the further the stomp reaches. BLITZ: the power key just before a hit
   sends the ball 1.4 times as fast with one orb circling it; each of its own touches while the smash is there adds an orb,
@@ -72,7 +76,29 @@ This fork is not made by them and is not supported by them.
   more orbs, the bigger the smash's blast and fire trail, and with three, lightning crackles round the flying ball; a try (used or wasted) is back after 15 seconds or at the next
   serve, whichever comes first, and every touch of the ball takes 2.5 seconds off that wait. It works for the serve too:
   press it just before hitting the hanging ball (too early before the serve costs nothing, try again). The speed and jump
-  changes only apply during a rally. CPU players use the powers too. Each power has its own effects,
+  changes only apply during a rally. CPU players use the powers too. A power hit lands with weight: the game stands
+  still for a moment at the contact (hit-stop, as in fighting games), the hit ball shaking in it, then lets go with a
+  burst: a smash for 4, 8 or 13 frames by its orbs (the impact frame in negative, the smasher and the ball black in a
+  white flash, then the court dark and rattling while the charge gathers in the ball, with three lightning striking it
+  from the sky, and the shock waves only bursting out as the ball flies), a swift hit, a spike that makes the ball heavy, a heavy receive and a stomp's lift
+  for a few. It is fair to everyone: all players stand still alike, a jump, dash or power pressed in it is not lost but
+  done on the first frame after it, and the shaking and flashing all happen in it, so when the ball flies again the
+  screen is calm and the ball easy to read. Every power moment has its own sound, heavy rather than arcade: the air
+  jump's blast and the hover's air beating under the feet (both only for the springer's own player), the swift hit's
+  thwack, the koloss's dive, the stomp's slam with the gravel settling after
+  it, a spike's hammer blow and the crush of a heavy receive, the smash armed, fizzling and, for its own player only,
+  gaining an orb and coming back; and the smash itself, an energy blast: a snap at the contact, the energy charging
+  through the hit-stop in a deep rising roar, the explosion at its release, the ball ripping away and the crackle
+  dying off. The sounds are heard where they happen (stereo): a blob's powers at the blob, a hit where the ball is,
+  left to right across the court (gently: never only in one ear); "stereo" in the options turns it off. Around it
+  what you see: at the palm beach the sea out behind the palms and a gull now and then; at the stadium its crowd,
+  murmuring in the menus (the main menu's sound following its camera from one to the other), in a match caught up
+  by a long rally or a big moment (a two or three orb smash, a big stomp, a crushing receive, a hard ball
+  saved), cheering every point (a long rally's or a big moment's with a roar) and roaring the match won; on the
+  lineup's dark stage a deep pulsing drone with electric crackle before the fight, flaring up with START (the
+  heartbeat doubling, the energy charging through the countdown into the FIGHT, cut in the rush); "ambience"
+  in the options sets its volume (a click steps it down to off and back). Recorded sounds (credits in AUTHORS). Each
+  power has its own effects,
   and each character its own look, in any colour, everywhere: SPRINGER wears an athletic headband,
   KOLOSS is cracked at the bottom like stone, BLITZ has electricity flickering inside it.
   Not in the classic 1 vs 1 lobby.
@@ -99,6 +125,22 @@ This fork is not made by them and is not supported by them.
   burns out to white and the match comes out of it. The
   host also picks the bots' characters. FILL WITH BOTS fills the
   rest. If the host leaves, the next player is the host.
+- The end of a match (every mode, nightly): the moment the winning point lands, time stops for a hit (a crater of
+  sand, rings in the winners' colour, a deep boom), black bars slide in and the camera pushes in on the ball, which
+  bounces out in slow motion under a slammed GAME!, burning like the VS. Then time runs again, the camera swings over
+  to the winners leaping up while the others sag, and rushes into them, burning out to white. Out of it comes the
+  lineup's stage after the fight, lit only in the winners' colours: each winner slams down with its character's burst
+  and stands as in the lineup (the Koloss breathing heavily, the floor cracking, the Blitz twitching, the Springer
+  hopping like a boxer, necks cracking now and then); the headline (YOU WIN, YOUR TEAM WINS, <NAME> WINS) slams in and
+  burns like the VS, the winners power up with it, their auras beating to it, and
+  the beaten ones lie knocked flat in the dark behind. A click or Escape cuts the slow motion short;
+  OK, PLAY AGAIN, the cog (NEXT MATCH first) and SAVE REPLAY (1 vs 1) come up under them. Its sounds are your
+  side's: the touchdown a heavy slam, the energy draining away into a long rumble, GAME! a gong strike under it, each winner slamming
+  down, and with the headline a victory or a defeat; under the stage a warm glow when you won (or watched), dark
+  and quiet when you lost.
+- Points are felt: won for your side, a punchy hit over a heavy thud and a metal ring sounding out deep and bright, a flash and a ring in your colour where the ball
+  came down, sparks; lost, the same hit with the ring far lower and dull, a dark ring on the sand, no flash (watching, or
+  players on both sides: the scorers' version, softer). The score flashes in the scorers' colour.
 - INPUT DELAY in Options (0 to 3 frames, default 1, online team games): your own blob reacts that many
   frames (13 ms each) later, and the other players and the ball need that much less prediction,
   so they are drawn more accurately (80 ms ping, 2 vs 2: the ball 30 % closer to its true place

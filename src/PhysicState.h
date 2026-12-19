@@ -41,6 +41,8 @@ struct PhysicState
 	team::Dash blobDash[MAX_PLAYERS];
 	// blob powers (local games, team/Power.h); not serialized
 	team::PowerState blobPower[MAX_PLAYERS];
+	// hit-stop: frames the game still stands still after a power hit (team/Power.h powerHitstop); not serialized
+	int hitstop = 0;
 
 	Vector2 ballPosition;
 	Vector2 ballVelocity;

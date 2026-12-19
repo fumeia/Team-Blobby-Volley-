@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "InputManager.h"
 #include "SpeedController.h"
 #include "SoundManager.h"
+#include "Ambience.h"
 #include "BlobbyApp.h"
 #include "Blood.h"
 #include "IMGUI.h"
@@ -959,6 +960,8 @@ void MiscOptionsState::save()
 	mOptionConfig.setBool("blood", mShowBlood);
 	mOptionConfig.setFloat("global_volume", mVolume);
 	mOptionConfig.setBool("mute", mMute);
+	mOptionConfig.setBool("stereo_sound", mStereo);
+	mOptionConfig.setFloat("ambience_volume", mAmbienceVolume);
 	mOptionConfig.setInteger("gamefps", mGameFPS);
 	mOptionConfig.setInteger("network_side", mNetworkSide);
 	mOptionConfig.setString("language", mLanguage);
@@ -971,7 +974,10 @@ void MiscOptionsState::save()
 	getApp().getRenderManager().getBlood().enable(mOptionConfig.getBool("blood"));
 	getApp().getSoundManager().setVolume(mOptionConfig.getFloat("global_volume"));
 	getApp().getSoundManager().setMute(mOptionConfig.getBool("mute"));
+	getApp().getSoundManager().setStereo(mOptionConfig.getBool("stereo_sound", true));
+	getApp().getSoundManager().setAmbience(mOptionConfig.getFloat("ambience_volume", 1.f));
 	getApp().getRenderManager().setBackground(std::string("backgrounds/") + mOptionConfig.getString("background"));
+	getApp().getAmbience().setBackground(mOptionConfig.getString("background"));
 	getIMGUI().setTextMgr(mOptionConfig.getString("language"));
 }
 
@@ -992,6 +998,7 @@ void MiscOptionsState::step_impl()
 	{
 		mBackground = tmp;
 		getApp().getRenderManager().setBackground(std::string("backgrounds/") + mBackgrounds[mBackground]);
+		getApp().getAmbience().setBackground(mBackgrounds[mBackground]);
 	}
 	if (ruleList)
 	{
@@ -1005,7 +1012,7 @@ void MiscOptionsState::step_impl()
 		getApp().getSoundManager().setVolume(mVolume);
 		playSound(SoundManager::IMPACT, 1.0);
 	}
-	if (imgui.doButton(GEN_ID, Vector2(531.0, 80.0), TextManager::OP_MUTE))
+	if (imgui.doButton(GEN_ID, Vector2(484.0, 78.0), TextManager::OP_MUTE))
 	{
 		mMute = !mMute;
 		getApp().getSoundManager().setMute(mMute);
@@ -1014,40 +1021,60 @@ void MiscOptionsState::step_impl()
 	}
 	if (mMute)
 	{
-		imgui.doImage(GEN_ID, Vector2(513.0, 92.0), "gfx/pfeil_rechts.bmp");
+		imgui.doImage(GEN_ID, Vector2(466.0, 90.0), "gfx/pfeil_rechts.bmp");
+	}
+	// stereo: each sound heard where it happens on the court (SoundManager::panOf); a hit on the right to try it
+	if (imgui.doButton(GEN_ID, Vector2(650.0, 78.0), "stereo"))
+	{
+		mStereo = !mStereo;
+		getApp().getSoundManager().setStereo(mStereo);
+		getApp().getSoundManager().playSound(SoundManager::IMPACT, 1.0, SoundManager::PAN_WIDTH);
+	}
+	if (mStereo)
+	{
+		imgui.doImage(GEN_ID, Vector2(632.0, 90.0), "gfx/pfeil_rechts.bmp");
+	}
+	// the ambience (the beach, the crowd: Ambience.h), its own volume: a click steps it down, off, back to full
+	{
+		const int pct = int(mAmbienceVolume * 100 + 0.5f);
+		if (imgui.doButton(GEN_ID, Vector2(484.0, 113.0), pct == 0 ? std::string("ambience off") : "ambience " + std::to_string(pct) + "%"))
+		{
+			mAmbienceVolume = pct <= 0 ? 1.f : std::max(0.f, mAmbienceVolume - 0.25f);
+			getApp().getSoundManager().setAmbience(mAmbienceVolume);
+		}
 	}
 
 #if BLOBBY_ON_DESKTOP
-	if (imgui.doButton(GEN_ID, Vector2(484.0, 120.0), TextManager::OP_FPS))
+	if (imgui.doButton(GEN_ID, Vector2(484.0, 148.0), TextManager::OP_FPS))
 	{
 		mShowFPS = !mShowFPS;
 		SpeedController::getMainInstance()->setDrawFPS(mShowFPS);
 	}
 	if (mShowFPS)
 	{
-		imgui.doImage(GEN_ID, Vector2(466.0, 132.0), "gfx/pfeil_rechts.bmp");
+		imgui.doImage(GEN_ID, Vector2(466.0, 160.0), "gfx/pfeil_rechts.bmp");
 	}
 #endif
-	if (imgui.doButton(GEN_ID, Vector2(484.0, 160.0), TextManager::OP_BLOOD))
+	if (imgui.doButton(GEN_ID, Vector2(484.0, 183.0), TextManager::OP_BLOOD))
 	{
 		mShowBlood = !mShowBlood;
 		getApp().getRenderManager().getBlood().enable(mShowBlood);
-		getApp().getRenderManager().getBlood().spillBlood(Vector2(484.0, 160.0), 1.5, 2);
+		getApp().getRenderManager().getBlood().spillBlood(Vector2(484.0, 183.0), 1.5, 2);
 	}
 	if (mShowBlood)
 	{
-		imgui.doImage(GEN_ID, Vector2(466.0 ,172.0), "gfx/pfeil_rechts.bmp");
+		imgui.doImage(GEN_ID, Vector2(466.0 ,195.0), "gfx/pfeil_rechts.bmp");
 	}
 
-	imgui.doText(GEN_ID, Vector2(434.0, 200.0), TextManager::OP_NETWORK_SIDE);
-	if (imgui.doButton(GEN_ID, Vector2(450.0, 240.0), TextManager::OP_LEFT))
+	imgui.doText(GEN_ID, Vector2(434.0, 218.0), TextManager::OP_NETWORK_SIDE);
+	if (imgui.doButton(GEN_ID, Vector2(450.0, 252.0), TextManager::OP_LEFT))
 		mNetworkSide = 0;
-	if (imgui.doButton(GEN_ID, Vector2(630.0, 240.0), TextManager::OP_RIGHT))
+	if (imgui.doButton(GEN_ID, Vector2(630.0, 252.0), TextManager::OP_RIGHT))
 		mNetworkSide = 1;
 	if (mNetworkSide == 0)
-		imgui.doImage(GEN_ID, Vector2(432.0, 252.0), "gfx/pfeil_rechts.bmp");
+		imgui.doImage(GEN_ID, Vector2(432.0, 264.0), "gfx/pfeil_rechts.bmp");
 	else
-		imgui.doImage(GEN_ID, Vector2(612.0, 252.0), "gfx/pfeil_rechts.bmp");
+		imgui.doImage(GEN_ID, Vector2(612.0, 264.0), "gfx/pfeil_rechts.bmp");
 
 	imgui.doText(GEN_ID, Vector2(484.0, 290.0), TextManager::OP_SPEED);
 	float gamefps = (mGameFPS - 30) / 90.0;
@@ -1131,6 +1158,8 @@ void MiscOptionsState::init()
 	mShowBlood = mOptionConfig.getBool("blood");
 	mVolume = mOptionConfig.getFloat("global_volume");
 	mMute = mOptionConfig.getBool("mute");
+	mStereo = mOptionConfig.getBool("stereo_sound", true);
+	mAmbienceVolume = mOptionConfig.getFloat("ambience_volume", 1.f);
 	mGameFPS = mOptionConfig.getInteger("gamefps");
 	mNetworkSide = mOptionConfig.getInteger("network_side");
 	mLanguage = mOptionConfig.getString("language");

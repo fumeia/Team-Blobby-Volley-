@@ -737,110 +737,61 @@ void RenderManagerSDL::refresh()
 	SDL_SetRenderTarget(mRenderer, mRenderTarget);
 }
 
+void RenderManagerSDL::setCourtEvents(const std::vector<CourtView::StageEvent>& events)
+{
+	mCourtEvents = events;
+}
+
 void RenderManagerSDL::drawGame(const DuelMatchState& gameState)
 {
-	// a long court, or the dash (its trail): the court drawing of the team games
-	if (MatchSettings::courtWidth() != MatchSettings::DEFAULT_WIDTH || MatchSettings::anyDash() || MatchSettings::anyPower())
+	// the classic match, drawn as the team games' court (one renderer: every effect there, any width, the dash's
+	// trail, the characters, a point's hit)
+	CourtView v;
+	v.events = mCourtEvents;
+	v.width = MatchSettings::courtWidth();
+	v.ball = gameState.getBallPosition();
+	v.ballRot = gameState.getBallRotation();
+	v.blobs = 2;
+	for (int i = 0; i < 2; ++i)
 	{
-		CourtView v;
-		v.width = MatchSettings::courtWidth();
-		v.ball = gameState.getBallPosition();
-		v.ballRot = gameState.getBallRotation();
-		v.blobs = 2;
-		for (int i = 0; i < 2; ++i)
+		v.blobPos[i] = gameState.getBlobPosition((PlayerSide)i);
+		v.blobAnim[i] = gameState.getBlobState((PlayerSide)i);
+		v.blobColor[i] = mBlobColor[i];
+		v.blobPower[i] = (uint8_t)MatchSettings::power(i);
+		v.blobPowerState[i] = gameState.getBlobPower((PlayerSide)i);
+		v.blobVel[i] = gameState.getBlobVelocity((PlayerSide)i);
+		v.hitstop = gameState.worldState.hitstop;
+		// dash trail: positions while dashing, fading out afterwards
+		auto& t = mDashTrail[i];
+		if (gameState.getBlobDash((PlayerSide)i) != 0)
 		{
-			v.blobPos[i] = gameState.getBlobPosition((PlayerSide)i);
-			v.blobAnim[i] = gameState.getBlobState((PlayerSide)i);
-			v.blobColor[i] = mBlobColor[i];
-			v.blobPower[i] = (uint8_t)MatchSettings::power(i);
-			v.blobPowerState[i] = gameState.getBlobPower((PlayerSide)i);
-			v.blobVel[i] = gameState.getBlobVelocity((PlayerSide)i);
-			// dash trail: positions while dashing, fading out afterwards
-			auto& t = mDashTrail[i];
-			if (gameState.getBlobDash((PlayerSide)i) != 0)
-			{
-				t.push_back(v.blobPos[i]);
-				if (t.size() > 12) t.erase(t.begin());
-			}
-			else if (!t.empty())
-				t.erase(t.begin(), t.begin() + std::min<size_t>(2, t.size()));
-			for (size_t k = 0; k < t.size(); k += 2)
-				v.ghosts.push_back({t[k], i, v.blobAnim[i], 0.08f + 0.42f * (k + 1) / t.size()});
+			t.push_back(v.blobPos[i]);
+			if (t.size() > 12) t.erase(t.begin());
 		}
-		drawCourt(v);
-		return;
+		else if (!t.empty())
+			t.erase(t.begin(), t.begin() + std::min<size_t>(2, t.size()));
+		for (size_t k = 0; k < t.size(); k += 2)
+			v.ghosts.push_back({t[k], i, v.blobAnim[i], 0.08f + 0.42f * (k + 1) / t.size()});
 	}
-	SDL_RenderCopy(mRenderer, mBackground, nullptr, nullptr);
+	drawCourt(v);
 
-	SDL_Rect position;
-
-	// Ball marker
-	position.y = 5;
-	position.x = (int)lround(gameState.getBallPosition().x - 2.5);
-	position.w = 5;
-	position.h = 5;
-	SDL_RenderCopy(mRenderer, mMarker[(int)SDL_GetTicks() % 1000 >= 500], nullptr, &position);
-
-	// Mouse marker
-	position.y = 590;
-	position.x = (int)lround(mMouseMarkerPosition - 2.5);
-	position.w = 5;
-	position.h = 5;
-	SDL_RenderCopy(mRenderer, mMarker[(int)SDL_GetTicks() % 1000 >= 500], nullptr, &position);
-
-	if(mShowShadow)
+	// on the normal court (screen and court the same): where the mouse steers to, at the bottom
+	if (v.width == MatchSettings::DEFAULT_WIDTH)
 	{
-		// Ball Shadow
-		position = ballShadowRect(ballShadowPosition(gameState.getBallPosition()));
-		SDL_RenderCopy(mRenderer, mBallShadow, nullptr, &position);
-
-		// Left blob shadow
-		position = blobShadowRect(blobShadowPosition(gameState.getBlobPosition(LEFT_PLAYER)));
-		int animationState = int(gameState.getBlobState(LEFT_PLAYER)) % 5;
-		SDL_RenderCopy(mRenderer, mLeftBlobShadow[animationState].mSDLsf, nullptr, &position);
-
-		// Right blob shadow
-		position = blobShadowRect(blobShadowPosition(gameState.getBlobPosition(RIGHT_PLAYER)));
-		animationState = int(gameState.getBlobState(RIGHT_PLAYER)) % 5;
-		SDL_RenderCopy(mRenderer, mRightBlobShadow[animationState].mSDLsf, nullptr, &position);
-	}
-
-	// Restore the rod
-	position.x = 400 - 7;
-	position.y = 300;
-	SDL_Rect rodPosition;
-	rodPosition.x = 400 - 7;
-	rodPosition.y = 300;
-	rodPosition.w = 14;
-	rodPosition.h = 300;
-	SDL_RenderCopy(mRenderer, mBackground, &rodPosition, &rodPosition);
-
+		SDL_Rect position;
+		position.y = 590;
+		position.x = (int)lround(mMouseMarkerPosition - 2.5);
+		position.w = 5;
+		position.h = 5;
+		SDL_RenderCopy(mRenderer, mMarker[(int)SDL_GetTicks() % 1000 >= 500], nullptr, &position);
 #if !BLOBBY_FEATURE_HAS_BACKBUTTON
-	position.x = 400 - 35;
-	position.y = 70;
-	position.w = 70;
-	position.h = 82;
-	SDL_RenderCopy(mRenderer, mBackFlag, 0, &position);
+		position.x = 400 - 35;
+		position.y = 70;
+		position.w = 70;
+		position.h = 82;
+		SDL_RenderCopy(mRenderer, mBackFlag, 0, &position);
 #endif
-
-	// Drawing the Ball
-	position = ballRect(gameState.getBallPosition());
-	int animationState = int(gameState.getBallRotation() / M_PI / 2 * 16) % 16;
-	SDL_RenderCopy(mRenderer, mBall[animationState], nullptr, &position);
-
-	// update blob colors
-	int leftFrame = int(gameState.getBlobState(LEFT_PLAYER)) % 5;
-	int rightFrame = int(gameState.getBlobState(RIGHT_PLAYER)) % 5;
-	colorizeBlobs(LEFT_PLAYER, leftFrame);
-	colorizeBlobs(RIGHT_PLAYER, rightFrame);
-
-	// Drawing left blob
-	position = blobRect(gameState.getBlobPosition(LEFT_PLAYER));
-	SDL_RenderCopy( mRenderer, mLeftBlob[leftFrame].mSDLsf, nullptr, &position);
-
-	// Drawing right blob
-	position = blobRect(gameState.getBlobPosition(RIGHT_PLAYER));
-	SDL_RenderCopy(mRenderer, mRightBlob[rightFrame].mSDLsf, nullptr, &position);
+	}
 }
 
 SDL_Texture* RenderManagerSDL::blobTexture(int set, int frame, const Color& color, bool shadow, int power)
@@ -1164,8 +1115,28 @@ SDL_Texture* RenderManagerSDL::wideBackground()
 	return mWideBackground;
 }
 
-void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
+void RenderManagerSDL::drawCourt(const CourtView& view, const SDL_Rect* dest)
 {
+	// hit-stop: the game stands still, what was hit shakes in it along the hit, back and forth (the ball hard, the
+	// hitter a little); the effects run on
+	CourtView shaken;
+	const CourtView* shown = &view;
+	{
+		FxChannel& f = mFx[view.fxChannel];
+		if (view.hitstop > 0 && view.stage <= 0)
+		{
+			shaken = view;
+			const float lv = f.hitSmash ? (f.smashLevel - 1) / float(team::SMASH_ORBS - 1) : 0.f;
+			const float amp = std::min(1.f, view.hitstop / 5.f) * (f.hitSmash ? 4 + 5 * lv : 3.f);
+			const float sgn = f.tick % 2 ? 1.f : -1.f;
+			const Vector2 perp(-f.hitDir.y, f.hitDir.x);
+			shaken.ball = view.ball + f.hitDir * (sgn * amp) + perp * (sgn * amp * 0.3f * ((f.tick / 2) % 2 ? 1 : -1));
+			if (f.impactBlob >= 0 && f.impactBlob < view.blobs)
+				shaken.blobPos[f.impactBlob] = view.blobPos[f.impactBlob] - f.hitDir * (sgn * amp * 0.35f);
+			shown = &shaken;
+		}
+	}
+	const CourtView& v = *shown;
 	// the world is drawn 1:1 into a texture as wide as the court (and 3/4 as high),
 	// with the ground 100 px above its bottom like on the normal screen,
 	// then scaled into dest. Extra sky/sand comes from mirrored copies of the background.
@@ -1263,14 +1234,56 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 	FxChannel& fx = mFx[v.fxChannel];
 	fx.tick++;
 	{
-		Vector2 bv = v.ball - fx.prevBall;
+		Vector2 bv = view.ball - fx.prevBall;
 		if (std::abs(bv.x) > 60 || std::abs(bv.y) > 60) bv = Vector2(0, 0);
 		fx.ballVel = bv;
-		fx.prevBall = v.ball;
+		fx.prevBall = view.ball;
 	}
-	spawnPowerFx(fx, v);
+	spawnPowerFx(fx, view);
+	// the hit-stop over: the hit lets go, a burst along it
+	if (view.hitstop == 0 && fx.lastHitstop > 0 && view.stage <= 0)
+	{
+		const float lv = fx.hitSmash ? (fx.smashLevel - 1) / float(team::SMASH_ORBS - 1) : 0.f;
+		if (fx.hitSmash && fx.pendingBurst > 0)
+		{
+			// the smash's payoff: its burst, and speed lines streaming back off the ball
+			smashBurst(fx, view.ball, fx.hitDir, fx.pendingBurst);
+			SpeedLines s; s.pos = view.ball;
+			for (int m = 0; m < 28; ++m) { s.ang[m] = std::atan2(fx.hitDir.y, fx.hitDir.x) + 3.14159f + (std::rand() % 1000 / 1000.f - 0.5f) * 1.4f; s.len[m] = 80 + std::rand() % 140; }
+			fx.lines.push_back(s);
+		}
+		else
+		{
+			Ring r; r.pos = view.ball; r.maxAge = 16; r.radius = 100; r.width = 13;
+			r.col = Color(255, 230, 190); r.additive = true;
+			fx.rings.push_back(r);
+		}
+		fx.pendingBurst = 0;
+		// the game moves again: everyone has to read the ball now, so the screen is nearly still and clear (the
+		// heavy shake, the flash and the push belong to the hit-stop, as in a fighting game; what is left is a
+		// short tremor and a nudge along the shot, the ring and the lines behind the ball)
+		fx.trauma = std::min(fx.trauma, fx.hitSmash ? 0.3f : 0.22f);
+		fx.flash = std::min(fx.flash, 0.25f);
+		fx.punch = std::min(fx.punch, 0.004f);
+		fx.kick = fx.kick * 0.3f + fx.hitDir * (fx.hitSmash ? 3 + 3 * lv : 2.f);
+	}
+	// a hit-stop starts: shaking along the ball's new way; another hit than a smash, a swift hit or a heavy receive
+	// (a spike, a stomp's lift): only the ball shakes
+	if (view.hitstop > 0 && fx.lastHitstop == 0)
+	{
+		if (fx.hitTick != fx.tick)
+		{
+			fx.hitSmash = false;
+			fx.impactBlob = -1;
+		}
+		const float sp = fx.ballVel.length();
+		if (sp > 1)
+			fx.hitDir = fx.ballVel / sp;
+	}
+	fx.lastHitstop = view.hitstop;
 	if (v.stage > 0)
 		spawnStageFx(fx, v);
+	stageEvents(fx, v);   // on the court too: the finale's touchdown
 	introStep(fx, v);
 	auto rnd = [](float lo, float hi) { return lo + (hi - lo) * (std::rand() % 1000) / 1000.f; };
 	auto lerpCol = [](const Color& a, const Color& b, float t) {
@@ -1542,7 +1555,7 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 			drawGlow(mid, 160 * k + 20 * pulse, Color(255, 140, 0), 0.4f + 0.2f * pulse, false);
 			SDL_Rect o = b; const int g = 5;
 			o.x -= g; o.y -= g; o.w += 2 * g; o.h += 2 * g;
-			drawBlobCopy(tex, o, Color(255, 190, 40), 0.55f + 0.3f * pulse);
+			drawBlobCopy(tex, o, Color(255, 190, 40), 0.55f + 0.3f * pulse, v.blobTilt[i], Vector2(pos.x, pos.y + 45));
 		}
 		else if (glowLevel == 2)
 		{
@@ -1552,8 +1565,8 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 			drawGlow(mid, 180 * k, Color(255, 220, 80), 0.9f, true);
 			SDL_Rect o = b; const int g = 9 + int(4 * pulse);
 			o.x -= g; o.y -= g; o.w += 2 * g; o.h += 2 * g;
-			drawBlobCopy(tex, o, Color(255, 200, 60), 1.f);
-			drawBlobCopy(tex, o, Color(255, 120, 0), 0.8f);
+			drawBlobCopy(tex, o, Color(255, 200, 60), 1.f, v.blobTilt[i], Vector2(pos.x, pos.y + 45));
+			drawBlobCopy(tex, o, Color(255, 120, 0), 0.8f, v.blobTilt[i], Vector2(pos.x, pos.y + 45));
 		}
 
 		if (v.stage > 0 && v.blobCharge[i] > 0)
@@ -1653,15 +1666,15 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 		}
 		if (fx.stageFlash[i] > 0.02f)
 		{
-			drawBlobCopy(tex, b, fx.stageFlashCol[i], fx.stageFlash[i]);
-			drawBlobCopy(tex, b, Color(255, 255, 255), fx.stageFlash[i] * 0.6f);
+			drawBlobCopy(tex, b, fx.stageFlashCol[i], fx.stageFlash[i], v.blobTilt[i], Vector2(pos.x, pos.y + 45));
+			drawBlobCopy(tex, b, Color(255, 255, 255), fx.stageFlash[i] * 0.6f, v.blobTilt[i], Vector2(pos.x, pos.y + 45));
 			fx.stageFlash[i] *= 0.9f;
 		}
 		else
 			fx.stageFlash[i] = 0;
 		if (fx.armFlash[i] > 0)
 		{
-			drawBlobCopy(tex, b, Color(255, 255, 255), fx.armFlash[i] / 5.f);
+			drawBlobCopy(tex, b, Color(255, 255, 255), fx.armFlash[i] / 5.f, v.blobTilt[i], Vector2(pos.x, pos.y + 45));
 			fx.armFlash[i]--;
 		}
 
@@ -1690,28 +1703,41 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 				const float r = newest && orbs == 1 ? rad * std::min(1.f, pop / 10.f) : rad;
 				const Vector2 c(mid.x + std::cos(a) * r, mid.y + std::sin(a) * r * 0.8f);
 				const Vector2 tang(-std::sin(a), std::cos(a) * 0.8f);
-				// its entrance: big and white, settling to its size
-				const float grow = newest ? 1 + 1.6f * (1 - pop / 20.f) * (1 - pop / 20.f) : 1.f;
+				// its entrance: struck in by lightning, white hot, settling to its size
+				const float grow = newest ? 1 + 0.9f * (1 - pop / 20.f) * (1 - pop / 20.f) : 1.f;
 				drawStreak(c, tang, 26 * grow, 7 * grow, Color(255, 230, 120), 0.9f, true);
 				drawGlow(c, 22 * grow, Color(255, 255, 220), 1.f, true);
 				if (newest)
 				{
-					drawGlow(c, 70 * (1 - pop / 20.f) + 20, Color(255, 240, 160), 0.8f * (1 - pop / 20.f), true);
-					if (pop < 7)
-						drawBolt(mid, c, Color(255, 250, 200), 2);
+					// the bolt that brings it: from the blob into the orb, flickering (on, off, on, forked), a
+					// second fork at once for the third orb
+					if (pop < 9 && pop != 3 && pop != 6)
+					{
+						drawBolt(mid, c, Color(255, 255, 235), pop < 3 ? 3 : 2);
+						if (orbs >= 3 && pop < 5)
+							drawBolt(mid, c, Color(255, 240, 170), 2);
+					}
+					// the charge crackling out of it: short arcs, fewer as it settles
+					const int arcs = pop < 4 ? (orbs >= 3 ? 4 : 3) : pop < 12 && pop % 2 == 0 ? 1 : 0;
+					for (int s = 0; s < arcs; ++s)
+					{
+						const float sa = rnd(0, 6.283f), len = rnd(18, pop < 4 ? 46 : 28) * k;
+						drawBolt(c, Vector2(c.x + std::cos(sa) * len, c.y + std::sin(sa) * len), Color(255, 245, 190), 1);
+					}
+					// a hard white flash, out in a few frames (no bloom)
+					if (pop < 4)
+						drawGlow(c, (40 - pop * 6) * k, Color(255, 255, 240), 1.f - pop * 0.22f, true);
 					if (pop == 0)
 					{
-						Ring rg; rg.pos = c; rg.maxAge = 14; rg.radius = 60; rg.width = 9; rg.col = Color(255, 235, 140);
-						rg.additive = true;
-						fx.rings.push_back(rg);
-						for (int s = 0; s < 10; ++s)
+						// a few fast sparks: thin, white, gone at once
+						for (int s = 0; s < 6; ++s)
 						{
 							Particle q; q.kind = P_STREAK;
-							const float sa = rnd(0, 6.283f), sp = rnd(2.5f, 6);
+							const float sa = rnd(0, 6.283f), sp = rnd(5, 9);
 							q.pos = c;
 							q.vel = Vector2(std::cos(sa) * sp, std::sin(sa) * sp);
-							q.maxLife = rnd(7, 12); q.size = rnd(3, 5); q.drag = 0.85f;
-							q.col = Color(255, 255, 230); q.col2 = Color(255, 160, 20); q.additive = true;
+							q.maxLife = rnd(4, 7); q.size = rnd(2, 3); q.drag = 0.7f;
+							q.col = Color(255, 255, 240); q.col2 = Color(255, 230, 130); q.additive = true;
 							fx.parts.push_back(q);
 						}
 						fx.armFlash[i] = std::max(fx.armFlash[i], 3);
@@ -1759,16 +1785,21 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 		}
 	}
 
-	// particles
+	// particles (slower in slow motion)
+	const float ts = v.hitstop > 0 ? 0.f : std::max(0.f, v.timeScale);   // all holds still in a hit-stop
 	for (size_t n = 0; n < fx.parts.size();)
 	{
 		Particle& q = fx.parts[n];
-		q.life += 1;
-		if (q.life >= q.maxLife) { fx.parts.erase(fx.parts.begin() + n); continue; }
-		q.pos = q.pos + q.vel;
-		q.vel.y += q.gravity;
-		q.vel = q.vel * q.drag;
-		q.size += q.grow;
+		q.life += ts;
+		if (q.life >= q.maxLife)
+		{
+			fx.parts.erase(fx.parts.begin() + n);
+			continue;
+		}
+		q.pos = q.pos + q.vel * ts;
+		q.vel.y += q.gravity * ts;
+		q.vel = q.vel * std::pow(q.drag, ts);
+		q.size += q.grow * ts;
 		if (q.kind == P_CHUNK && q.pos.y > q.floor)
 		{
 			q.pos.y = q.floor;
@@ -1790,8 +1821,8 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 			{
 				const float a = std::min(1.f, (1 - t) * 3);
 				SDL_SetRenderDrawBlendMode(mRenderer, SDL_BLENDMODE_BLEND);
-				SDL_SetRenderDrawColor(mRenderer, c.r, c.g, c.b, Uint8(a * 255));
 				const Vector2 w = at(q.pos);
+				SDL_SetRenderDrawColor(mRenderer, c.r, c.g, c.b, Uint8(a * 255));
 				SDL_Rect r = {int(w.x - q.size / 2), int(w.y - q.size / 2), int(q.size), int(q.size)};
 				SDL_RenderFillRect(mRenderer, &r);
 				break;
@@ -1808,7 +1839,7 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 	for (size_t n = 0; n < fx.rings.size();)
 	{
 		Ring& r = fx.rings[n];
-		if (++r.age >= r.maxAge) { fx.rings.erase(fx.rings.begin() + n); continue; }
+		if ((r.age += ts) >= r.maxAge) { fx.rings.erase(fx.rings.begin() + n); continue; }
 		const float t = r.age / r.maxAge;
 		const float ease = 1 - (1 - t) * (1 - t) * (1 - t);
 		drawShock(at(r.pos), r.radius * (0.15f + 0.85f * ease), r.width * (1 - t * 0.6f), r.flat, r.col, 1 - t, r.additive);
@@ -1816,11 +1847,49 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 	}
 
 	// the impact frame of a smash: the court goes dark for a moment, the smasher and the ball glow
+	// in a smash's hit-stop it goes by the game's frames (whatever the screen's rate): first the impact frame in
+	// negative (white, the smasher and the ball black in a jagged hit spark: one frame, two with more orbs), then the
+	// court dark while the charge gathers, to the release
+	const bool frozenSmash = view.hitstop > 0 && fx.hitSmash && v.stage <= 0;
+	if (frozenSmash)
+		fx.impact = std::max(fx.impact, 1);
+	const int elapsed = fx.hitTotal - view.hitstop;
+	const bool negative = frozenSmash && elapsed < (fx.smashLevel >= 2 ? 2 : 1);
 	const bool impactNow = fx.impact > 0;
-	if (fx.impact > 0)
+	if (negative)
 	{
 		SDL_SetRenderDrawBlendMode(mRenderer, SDL_BLENDMODE_BLEND);
-		SDL_SetRenderDrawColor(mRenderer, 20, 6, 30, fx.impact >= 3 ? 225 : 170);
+		SDL_SetRenderDrawColor(mRenderer, 255, 250, 238, 255);
+		SDL_RenderFillRect(mRenderer, nullptr);
+		const Vector2 b = at(v.ball);
+		// the hit spark: long black spikes from the ball, the longest along the shot
+		const float base = std::atan2(fx.hitDir.y, fx.hitDir.x);
+		for (int n = 0; n < 9 + 3 * fx.smashLevel; ++n)
+		{
+			const float a = n < 3 ? base + rnd(-0.25f, 0.25f) : rnd(0, 6.283f);
+			const float len = (n < 3 ? rnd(220, 320) : rnd(70, 190)) * (0.8f + 0.2f * fx.smashLevel);
+			const Vector2 d(std::cos(a), std::sin(a));
+			drawStreak(b + d * len, d, len, rnd(7, 13) + 2 * fx.smashLevel, Color(0, 0, 0), 1.f, false);
+		}
+		const int i = fx.impactBlob;
+		if (i >= 0 && i < v.blobs)
+		{
+			SDL_Texture* t = blobTexture(i, int(v.blobAnim[i]) % 5, v.blobColor[i], false);
+			const float k = team::powerSize(v.blobPower[i]);
+			const SDL_Rect r = powerBlobRect(at(v.blobPos[i]), k, k);
+			SDL_SetTextureColorMod(t, 0, 0, 0);
+			SDL_RenderCopy(mRenderer, t, nullptr, &r);
+			SDL_SetTextureColorMod(t, 255, 255, 255);
+		}
+		SDL_SetTextureColorMod(ballTex, 0, 0, 0);
+		const SDL_Rect big = {ball.x - ball.w / 4, ball.y - ball.h / 4, ball.w * 3 / 2, ball.h * 3 / 2};
+		SDL_RenderCopy(mRenderer, ballTex, nullptr, &big);
+		SDL_SetTextureColorMod(ballTex, 255, 255, 255);
+	}
+	else if (fx.impact > 0)
+	{
+		SDL_SetRenderDrawBlendMode(mRenderer, SDL_BLENDMODE_BLEND);
+		SDL_SetRenderDrawColor(mRenderer, 20, 6, 30, frozenSmash || fx.impact >= 3 ? 225 : 170);
 		SDL_RenderFillRect(mRenderer, nullptr);
 		const int i = fx.impactBlob;
 		if (i >= 0 && i < v.blobs)
@@ -1836,13 +1905,42 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 		SDL_RenderCopy(mRenderer, ballTex, nullptr, &ball);
 		drawBlobCopy(ballTex, ball, Color(255, 255, 255), 1.f);
 		drawBlobCopy(ballTex, ball, Color(255, 255, 255), 1.f);
-		fx.impact--;
+		if (!frozenSmash)
+			fx.impact--;
+	}
+	if (!frozenSmash && fx.hitSmash && fx.hitTotal > 0)
+		fx.impact = 0;   // the hit-stop over: the court lit again at once
+	// a blitz smash's hit-stop: the charge crackles round the ball, more with more orbs; with all three
+	// lightning strikes it from the sky
+	if (frozenSmash && !negative)
+	{
+		// the charge gathering: sparks drawn in from all round, the bolts more and more, the glow growing
+		const int level = std::max(1, std::min(team::SMASH_ORBS, fx.smashLevel));
+		const Vector2 b = at(v.ball);
+		const float g = fx.hitTotal > 0 ? std::min(1.f, elapsed / float(fx.hitTotal)) : 1.f;
+		for (int n = 0; n < 6 + 6 * level; ++n)
+		{
+			const float a = rnd(0, 6.283f), r = (60 + rnd(0, 200) * (1 - g)) * (0.8f + 0.2f * level);
+			const Vector2 d(std::cos(a), std::sin(a));
+			drawStreak(b + d * (r - rnd(20, 50)), d * -1.f, rnd(20, 50), rnd(2, 4), Color(255, 245, 200), 0.9f, true);
+		}
+		for (int n = 0; n < level + 1 + int(g * 2 * level); ++n)
+		{
+			const float a = rnd(0, 6.283f), r = rnd(55, 110 + 40 * level);
+			drawBolt(b, b + Vector2(std::cos(a) * r, std::sin(a) * r * 0.8f), Color(200, 230, 255), level >= 2 ? 2 : 1);
+		}
+		drawGlow(b, (90 + 40 * level) * (0.6f + 0.6f * g), Color(140, 200, 255), 0.5f + 0.15f * level, true);
+		if (level >= team::SMASH_ORBS)
+		{
+			drawBolt(Vector2(b.x + rnd(-120, 120), 0), b, Color(255, 250, 220), 3);
+			drawGlow(b, 220, Color(255, 255, 255), 0.5f, true);
+		}
 	}
 	// speed lines flying out of the smash
 	for (size_t n = 0; n < fx.lines.size();)
 	{
 		SpeedLines& s = fx.lines[n];
-		if (++s.age >= s.maxAge) { fx.lines.erase(fx.lines.begin() + n); continue; }
+		if ((s.age += ts) >= s.maxAge) { fx.lines.erase(fx.lines.begin() + n); continue; }
 		const float t = s.age / s.maxAge;
 		for (int m = 0; m < 28; ++m)
 		{
@@ -1870,7 +1968,8 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 		const float tt = fx.tick * 0.9f;
 		ox += s * (std::sin(tt * 1.7f) * 0.6f + std::sin(tt * 3.1f + 1) * 0.4f);
 		oyy += s * (std::sin(tt * 2.3f + 2) * 0.6f + std::sin(tt * 3.7f) * 0.4f);
-		fx.trauma = std::max(0.f, fx.trauma - 0.035f);
+		if (v.hitstop <= 0)
+			fx.trauma = std::max(0.f, fx.trauma - 0.035f);
 	}
 	fx.kick = fx.kick * 0.78f;
 	const float grow = std::max(std::abs(ox), std::abs(oyy)) * 2 + fx.punch * d.w;
@@ -1882,7 +1981,20 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 	}
 	d.x += int(ox); d.y += int(oyy);
 	SDL_RenderSetClipRect(mRenderer, &d0);
-	SDL_RenderCopy(mRenderer, mWorld, nullptr, &d);
+	if (v.camZoom > 1.001f)
+	{
+		// the camera (the finale): camFocus in the middle of dest, as far as the court reaches; drawn in between
+		// pixels, so a slow push in or a pan does not jitter
+		const float z = v.camZoom;
+		const float vw = W / z, vh = H / z;
+		const float cx = std::max(vw / 2, std::min(W - vw / 2, v.camFocus.x));
+		const float cy = std::max(vh / 2, std::min(H - vh / 2, v.camFocus.y + oy));
+		const float kx = d.w * z / W, ky = d.h * z / H;
+		SDL_FRect fd = {d.x + d.w / 2.f - cx * kx, d.y + d.h / 2.f - cy * ky, W * kx, H * ky};
+		SDL_RenderCopyF(mRenderer, mWorld, nullptr, &fd);
+	}
+	else
+		SDL_RenderCopy(mRenderer, mWorld, nullptr, &d);
 	if (impactNow)
 		;   // the white flash follows the dark impact frame
 	else if (fx.flash > 0.01f)
@@ -1907,7 +2019,9 @@ void RenderManagerSDL::drawCourt(const CourtView& v, const SDL_Rect* dest)
 	{
 		if (v.label[i].empty())
 			continue;
-		float x = d.x + v.blobPos[i].x * sx - v.label[i].size() * FONT_WIDTH_SMALL / 2.f;
+		const float lw = v.label[i].size() * FONT_WIDTH_SMALL;
+		float x = d.x + v.blobPos[i].x * sx - lw / 2.f;
+		x = std::max(d.x + 2.f, std::min(d.x + d.w - lw - 2, x));   // not off the court's edge
 		float y = d.y + (v.blobPos[i].y + oy - 70) * sy;
 		drawText(v.label[i], Vector2(x, y), TF_SMALL_FONT);
 	}
@@ -1954,6 +2068,22 @@ void RenderManagerSDL::drawGlow(const Vector2& at, float size, const Color& col,
 	SDL_SetTextureAlphaMod(t, (Uint8)(std::min(1.f, alpha) * 255));
 	SDL_Rect r = {(int)lround(at.x - size / 2), (int)lround(at.y - size / 2), (int)lround(size), (int)lround(size)};
 	SDL_RenderCopy(mRenderer, t, nullptr, &r);
+}
+
+void RenderManagerSDL::drawBlobCopy(SDL_Texture* t, const SDL_Rect& r, const Color& col, float alpha, float angle, const Vector2& feet)
+{
+	if (angle == 0)
+		return drawBlobCopy(t, r, col, alpha);
+	if (!t || alpha <= 0)
+		return;
+	SDL_SetTextureBlendMode(t, SDL_BLENDMODE_ADD);
+	SDL_SetTextureColorMod(t, col.r, col.g, col.b);
+	SDL_SetTextureAlphaMod(t, (Uint8)(std::min(1.f, alpha) * 255));
+	const SDL_Point pivot = {int(feet.x) - r.x, int(feet.y) - r.y};
+	SDL_RenderCopyEx(mRenderer, t, nullptr, &r, angle, &pivot, SDL_FLIP_NONE);
+	SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+	SDL_SetTextureColorMod(t, 255, 255, 255);
+	SDL_SetTextureAlphaMod(t, 255);
 }
 
 void RenderManagerSDL::drawBlobCopy(SDL_Texture* t, const SDL_Rect& r, const Color& col, float alpha)
@@ -2108,6 +2238,62 @@ void RenderManagerSDL::drawBolt(const Vector2& from, const Vector2& to, const Co
 	}
 }
 
+void RenderManagerSDL::smashBurst(FxChannel& fx, const Vector2& ball, const Vector2& dir, int level)
+{
+	// a blitz smash let go: shock waves, sparks thrown along the shot, smoke, speed lines (bigger with more orbs)
+	auto rnd = [](float lo, float hi) { return lo + (hi - lo) * (std::rand() % 1000) / 1000.f; };
+	const float lv = (level - 1) / float(team::SMASH_ORBS - 1);
+	const int sparks = (int)(46 * (1 + 1.2f * lv));
+	for (int n = 0; n < sparks; ++n)
+	{
+		Particle q; q.kind = P_STREAK;
+		const bool along = n < sparks * 2 / 3;
+		const float base = std::atan2(dir.y, dir.x);
+		const float a = along ? base + rnd(-0.7f, 0.7f) : rnd(0, 6.283f);
+		const float sp = (along ? rnd(8, 18) : rnd(4, 10)) * (1 + 0.3f * lv);
+		q.pos = ball;
+		q.vel = Vector2(std::cos(a) * sp, std::sin(a) * sp);
+		q.maxLife = rnd(14, 28); q.size = rnd(5, 10); q.gravity = 0.18f; q.drag = 0.92f;
+		q.col = Color(255, 255, 220); q.col2 = Color(255, 70, 0); q.additive = true;
+		fx.parts.push_back(q);
+	}
+	for (int n = 0; n < 10; ++n)
+	{
+		Particle q; q.kind = P_SMOKE;
+		q.pos = ball + Vector2(rnd(-15, 15), rnd(-15, 15));
+		q.vel = Vector2(rnd(-2, 2), rnd(-2, 2));
+		q.maxLife = rnd(20, 32); q.size = rnd(40, 60); q.grow = 1.5f;
+		q.col = Color(255, 200, 80); q.col2 = Color(120, 60, 40);
+		fx.parts.push_back(q);
+	}
+	const float big = 1 + 0.35f * lv;
+	Ring a; a.pos = ball; a.maxAge = 14; a.radius = 140 * big; a.width = 26 * big; a.col = Color(255, 255, 230); a.additive = true;
+	Ring b = a; b.maxAge = 26; b.radius = 230 * big; b.width = 34 * big; b.col = Color(255, 130, 20); b.additive = false;
+	Ring c = a; c.maxAge = 28; c.radius = 300 * big; c.width = 20 * big; c.col = Color(255, 200, 80);
+	fx.rings.push_back(a);
+	fx.rings.push_back(b);
+	fx.rings.push_back(c);
+	if (level >= team::SMASH_ORBS)
+	{
+		// all three: an electric ring too, and electric sparks thrown off the ball all round
+		Ring e = a; e.maxAge = 20; e.radius = 200; e.width = 16; e.col = Color(170, 220, 255);
+		fx.rings.push_back(e);
+		for (int n = 0; n < 24; ++n)
+		{
+			Particle q; q.kind = P_STREAK;
+			const float ea = rnd(0, 6.283f), sp = rnd(10, 22);
+			q.pos = ball;
+			q.vel = Vector2(std::cos(ea) * sp, std::sin(ea) * sp);
+			q.maxLife = rnd(8, 14); q.size = rnd(3, 6); q.drag = 0.85f;
+			q.col = Color(240, 250, 255); q.col2 = Color(90, 170, 255); q.additive = true;
+			fx.parts.push_back(q);
+		}
+	}
+	SpeedLines s; s.pos = ball;
+	for (int m = 0; m < 28; ++m) { s.ang[m] = rnd(0, 6.283f); s.len[m] = rnd(60, 160); }
+	fx.lines.push_back(s);
+}
+
 void RenderManagerSDL::spawnPowerFx(FxChannel& fx, const CourtView& v)
 {
 	auto rnd = [](float lo, float hi) { return lo + (hi - lo) * (std::rand() % 1000) / 1000.f; };
@@ -2211,6 +2397,10 @@ void RenderManagerSDL::spawnPowerFx(FxChannel& fx, const CourtView& v)
 					fx.rings.push_back(r);
 					fx.kick = fx.kick + dir * 5.f;
 					fx.trauma = std::max(fx.trauma, 0.2f);
+					fx.hitDir = dir;
+					fx.hitSmash = false;
+					fx.impactBlob = i;
+					fx.hitTick = fx.tick;
 					break;
 				}
 			{
@@ -2224,63 +2414,24 @@ void RenderManagerSDL::spawnPowerFx(FxChannel& fx, const CourtView& v)
 				const int level = std::max(1, std::min(team::SMASH_ORBS, (int)ps.orbs));
 				const float lv = (level - 1) / float(team::SMASH_ORBS - 1);
 				fx.smashLevel = level;
-				fx.impact = 3 + (level - 1);
+				fx.impact = 2 + 2 * level;   // the court dark (without a hit-stop to go by)
+				fx.hitTotal = v.hitstop;
 				fx.impactBlob = i;
+				fx.hitDir = dir;
+				fx.hitSmash = true;
+				fx.hitTick = fx.tick;
 				fx.flash = 1.f;
-				fx.trauma = 1.f;
+				fx.trauma = 0.7f + 0.3f * lv;   // held through the hit-stop: the screen rattles while all stands still
 				fx.kick = dir * (14.f + 8 * lv);
 				fx.punch = 0.05f + 0.03f * lv;
 				fx.trailFrames = 60 + (int)(40 * lv);
 				fx.ballTrail.clear();
-				const int sparks = (int)(46 * (1 + 1.2f * lv));
-				for (int n = 0; n < sparks; ++n)
-				{
-					Particle q; q.kind = P_STREAK;
-					const bool along = n < sparks * 2 / 3;
-					const float base = std::atan2(dir.y, dir.x);
-					const float a = along ? base + rnd(-0.7f, 0.7f) : rnd(0, 6.283f);
-					const float sp = (along ? rnd(8, 18) : rnd(4, 10)) * (1 + 0.3f * lv);
-					q.pos = v.ball;
-					q.vel = Vector2(std::cos(a) * sp, std::sin(a) * sp);
-					q.maxLife = rnd(14, 28); q.size = rnd(5, 10); q.gravity = 0.18f; q.drag = 0.92f;
-					q.col = Color(255, 255, 220); q.col2 = Color(255, 70, 0); q.additive = true;
-					fx.parts.push_back(q);
-				}
-				for (int n = 0; n < 10; ++n)
-				{
-					Particle q; q.kind = P_SMOKE;
-					q.pos = v.ball + Vector2(rnd(-15, 15), rnd(-15, 15));
-					q.vel = Vector2(rnd(-2, 2), rnd(-2, 2));
-					q.maxLife = rnd(20, 32); q.size = rnd(40, 60); q.grow = 1.5f;
-					q.col = Color(255, 200, 80); q.col2 = Color(120, 60, 40);
-					fx.parts.push_back(q);
-				}
-				const float big = 1 + 0.35f * lv;
-				Ring a; a.pos = v.ball; a.maxAge = 14; a.radius = 140 * big; a.width = 26 * big; a.col = Color(255, 255, 230); a.additive = true;
-				Ring b = a; b.maxAge = 26; b.radius = 230 * big; b.width = 34 * big; b.col = Color(255, 130, 20); b.additive = false;
-				Ring c = a; c.maxAge = 28; c.radius = 300 * big; c.width = 20 * big; c.col = Color(255, 200, 80);
-				fx.rings.push_back(a);
-				fx.rings.push_back(b);
-				fx.rings.push_back(c);
-				if (level >= team::SMASH_ORBS)
-				{
-					// all three: an electric ring too, and electric sparks thrown off the ball all round
-					Ring e = a; e.maxAge = 20; e.radius = 200; e.width = 16; e.col = Color(170, 220, 255);
-					fx.rings.push_back(e);
-					for (int n = 0; n < 24; ++n)
-					{
-						Particle q; q.kind = P_STREAK;
-						const float ea = rnd(0, 6.283f), sp = rnd(10, 22);
-						q.pos = v.ball;
-						q.vel = Vector2(std::cos(ea) * sp, std::sin(ea) * sp);
-						q.maxLife = rnd(8, 14); q.size = rnd(3, 6); q.drag = 0.85f;
-						q.col = Color(240, 250, 255); q.col2 = Color(90, 170, 255); q.additive = true;
-						fx.parts.push_back(q);
-					}
-				}
-				SpeedLines s; s.pos = v.ball;
-				for (int m = 0; m < 28; ++m) { s.ang[m] = rnd(0, 6.283f); s.len[m] = rnd(60, 160); }
-				fx.lines.push_back(s);
+				// the burst (shock waves, sparks thrown along the shot, smoke, speed lines) waits for the release, as
+				// the ball does: the hit-stop is the gathering, the release the payoff
+				if (v.hitstop > 0)
+					fx.pendingBurst = level;
+				else
+					smashBurst(fx, v.ball, dir, level);
 				break;
 			}
 			case team::FX_FIZZLE:
@@ -2329,6 +2480,10 @@ void RenderManagerSDL::spawnPowerFx(FxChannel& fx, const CourtView& v)
 				dir = dl > 0.01f ? dir / dl : Vector2(0, -1);
 				fx.trauma = std::max(fx.trauma, 0.35f);
 				fx.kick = fx.kick - dir * 6.f;
+				fx.hitDir = dir * -1.f;
+				fx.hitSmash = false;
+				fx.impactBlob = i;
+				fx.hitTick = fx.tick;
 				for (int n = 0; n < 14; ++n)
 				{
 					Particle q; q.kind = P_CHUNK;
@@ -2360,7 +2515,7 @@ void RenderManagerSDL::spawnPowerFx(FxChannel& fx, const CourtView& v)
 				// the stomp lands: the ground cracks, sand flies, a shock wave runs along the ground; all of it
 				// bigger the higher the dive started (as far as it reaches)
 				const float reach = team::stompReach(ps);
-				fx.trauma = std::max(fx.trauma, std::min(1.f, 0.55f * reach));
+				fx.trauma = std::max(fx.trauma, std::min(0.5f, 0.4f * reach));   // in play: the ball must stay readable
 				fx.kick = fx.kick + Vector2(0, 9);
 				fx.punch = std::max(fx.punch, 0.015f);
 				for (int n = 0; n < 22; ++n)
@@ -2638,8 +2793,10 @@ void RenderManagerSDL::spawnStageFx(FxChannel& fx, const CourtView& v)
 	const int W = (int)v.width, oyw = 0;
 	(void)oyw;
 	// embers: sparks rising slowly from the floor, in the colour of their half
-	if (std::rand() % 100 < 45)
+	for (float e = v.embers; e > 0; e -= 1)
 	{
+		if (std::rand() % 100 >= 45 * std::min(1.f, e))
+			continue;
 		Particle q; q.kind = P_DOT;
 		q.pos = Vector2(stageRnd(0, (float)W), stageRnd(430, 560));
 		q.vel = Vector2(stageRnd(-0.3f, 0.3f), stageRnd(-1.4f, -0.5f));
@@ -2771,6 +2928,43 @@ void RenderManagerSDL::spawnStageFx(FxChannel& fx, const CourtView& v)
 		// a crack runs fast: the step opens within a few frames
 		net.growth = std::min(net.target, net.growth + 0.2f);
 	}
+}
+
+void RenderManagerSDL::airHit(FxChannel& fx, const Vector2& pos, const Color& col, bool bright, float size)
+{
+	// a burst round the ball, the same to every side: nothing of it lies on the ground, no sand
+	Ring a; a.pos = pos; a.maxAge = 24; a.radius = 120 * size; a.width = 16; a.col = col; a.additive = bright;
+	fx.rings.push_back(a);
+	Ring b; b.pos = pos; b.maxAge = 14; b.radius = 70 * size; b.width = 12;
+	b.col = bright ? Color(255, 255, 255) : Color(90, 84, 100); b.additive = bright;
+	fx.rings.push_back(b);
+	const int n = int(26 * size);
+	for (int i = 0; i < n; ++i)
+	{
+		Particle q;
+		const float ang = 6.2831853f * (i + stageRnd(0, 0.8f)) / n, sp = stageRnd(4, 10) * std::sqrt(size);
+		const Vector2 out(std::cos(ang), std::sin(ang));
+		q.pos = pos + out * BALL_RADIUS;
+		if (bright)
+		{
+			q.kind = P_STREAK;
+			q.vel = out * sp;
+			q.drag = 0.92f; q.maxLife = stageRnd(14, 26); q.size = stageRnd(3, 6);
+			q.col = Color(255, 255, 230); q.col2 = col; q.additive = true;
+		}
+		else
+		{
+			q.kind = P_SMOKE;
+			q.vel = out * (sp * 0.45f);
+			q.drag = 0.93f; q.maxLife = stageRnd(24, 42); q.size = stageRnd(10, 20); q.grow = 1.06f;
+			q.col = Color(80, 74, 90); q.col2 = Color(40, 36, 48);
+		}
+		fx.parts.push_back(q);
+	}
+}
+
+void RenderManagerSDL::stageEvents(FxChannel& fx, const CourtView& v)
+{
 	unsigned newest = fx.lastEvent;
 	for (const auto& e : v.events)
 	{
@@ -2834,6 +3028,126 @@ void RenderManagerSDL::spawnStageFx(FxChannel& fx, const CourtView& v)
 					fx.stageFlash[e.blob] = 0.8f;
 					fx.stageFlashCol[e.blob] = e.col;
 					fx.introPending[e.blob] = true;
+				}
+				break;
+			}
+			case CourtView::SE_POINT:
+			case CourtView::SE_POINT_LOST:
+			{
+				// a point: smaller than the touchdown. Won: a flash, a shake, a bright ring in the scorers' colour,
+				// sparks flying up. Lost: no flash, a dull shake, a dark ring spreading on the sand, dull sand thrown
+				const bool won = e.kind == CourtView::SE_POINT;
+				const Color sand(236, 214, 165);
+				fx.trauma = std::max(fx.trauma, won ? 0.5f : 0.38f);
+				fx.punch = std::max(fx.punch, won ? 0.014f : 0.009f);
+				if (won)
+					fx.flash = std::max(fx.flash, 0.4f);
+				if (e.air)
+				{
+					airHit(fx, e.pos, won ? e.col : Color(15, 12, 22), won, won ? 1.f : 0.85f);
+					break;
+				}
+				Ring a; a.pos = e.pos; a.maxAge = 28; a.radius = 220; a.width = 20; a.flat = true;
+				a.col = won ? sand : Color(60, 52, 44);
+				fx.rings.push_back(a);
+				if (won)
+				{
+					Ring b; b.pos = e.pos; b.maxAge = 26; b.radius = 280; b.width = 22; b.col = e.col; b.additive = true;
+					fx.rings.push_back(b);
+					Ring c; c.pos = e.pos; c.maxAge = 16; c.radius = 140; c.width = 16; c.col = Color(255, 255, 255); c.additive = true;
+					fx.rings.push_back(c);
+				}
+				else
+				{
+					Ring b; b.pos = e.pos; b.maxAge = 34; b.radius = 300; b.width = 26; b.col = Color(15, 12, 22);
+					fx.rings.push_back(b);
+				}
+				for (int n = 0; n < (won ? 34 : 24); ++n)
+				{
+					Particle q; q.kind = P_CHUNK;
+					const float ang = stageRnd(3.4f, 6.0f), sp = stageRnd(2, won ? 10 : 7);
+					q.pos = e.pos + Vector2(stageRnd(-12, 12), -2);
+					q.vel = Vector2(std::cos(ang) * sp, std::sin(ang) * sp);
+					q.gravity = 0.4f; q.drag = 0.985f; q.floor = e.pos.y + stageRnd(-4, 8);
+					q.maxLife = stageRnd(40, 80); q.size = stageRnd(2, 4);
+					q.col = won ? sand : Color(170, 150, 120); q.col2 = won ? Color(190, 160, 110) : Color(110, 95, 75);
+					fx.parts.push_back(q);
+				}
+				if (won)
+					for (int n = 0; n < 30; ++n)
+					{
+						Particle q; q.kind = P_STREAK;
+						const float ang = stageRnd(3.6f, 5.8f), sp = stageRnd(6, 15);
+						q.pos = e.pos;
+						q.vel = Vector2(std::cos(ang) * sp, std::sin(ang) * sp);
+						q.gravity = 0.15f; q.drag = 0.93f; q.maxLife = stageRnd(16, 30); q.size = stageRnd(3, 6);
+						q.col = Color(255, 255, 230); q.col2 = e.col; q.additive = true;
+						fx.parts.push_back(q);
+					}
+				else
+					for (int n = 0; n < 14; ++n)
+					{
+						Particle q; q.kind = P_SMOKE;
+						const float dir = n % 2 ? 1.f : -1.f;
+						q.pos = e.pos + Vector2(dir * stageRnd(0, 20), stageRnd(-6, 0));
+						q.vel = Vector2(dir * stageRnd(0.5f, 3.5f), -stageRnd(0.3f, 2.f));
+						q.drag = 0.94f; q.maxLife = stageRnd(35, 60); q.size = stageRnd(18, 34); q.grow = 1.08f;
+						q.col = Color(150, 135, 110); q.col2 = Color(90, 80, 70);
+						fx.parts.push_back(q);
+					}
+				break;
+			}
+			case CourtView::SE_TOUCHDOWN:
+			{
+				// the winning point lands: a dark impact frame (the ball glowing), a flash, the court shaken hard;
+				// shock waves along the sand and in the winner's colour, sand blown up and out, sparks
+				fx.impact = 4;
+				fx.impactBlob = -1;
+				fx.flash = 1.f;
+				fx.trauma = 1.f;
+				fx.punch = std::max(fx.punch, 0.035f);
+				const Color sand(236, 214, 165);
+				if (e.air)
+				{
+					airHit(fx, e.pos, e.col, true, 1.7f);
+					break;
+				}
+				Ring a; a.pos = e.pos; a.maxAge = 34; a.radius = 300; a.width = 26; a.flat = true; a.col = sand;
+				fx.rings.push_back(a);
+				Ring b; b.pos = e.pos; b.maxAge = 22; b.radius = 190; b.width = 22; b.col = Color(255, 255, 255); b.additive = true;
+				fx.rings.push_back(b);
+				Ring c; c.pos = e.pos; c.maxAge = 40; c.radius = 420; c.width = 30; c.col = e.col; c.additive = true;
+				fx.rings.push_back(c);
+				for (int n = 0; n < 34; ++n)
+				{
+					Particle q; q.kind = P_SMOKE;
+					const float dir = n % 2 ? 1.f : -1.f;
+					q.pos = e.pos + Vector2(dir * stageRnd(0, 30), stageRnd(-8, 0));
+					q.vel = Vector2(dir * stageRnd(1.f, 7.f), -stageRnd(0.5f, 4.5f));
+					q.drag = 0.94f; q.maxLife = stageRnd(40, 70); q.size = stageRnd(24, 46); q.grow = 1.1f;
+					q.col = sand; q.col2 = Color(170, 150, 110);
+					fx.parts.push_back(q);
+				}
+				for (int n = 0; n < 46; ++n)
+				{
+					Particle q; q.kind = P_CHUNK;
+					const float a = stageRnd(3.3f, 6.1f), sp = stageRnd(3, 11);
+					q.pos = e.pos + Vector2(stageRnd(-14, 14), -2);
+					q.vel = Vector2(std::cos(a) * sp, std::sin(a) * sp);
+					q.gravity = 0.4f; q.drag = 0.985f; q.floor = e.pos.y + stageRnd(-4, 8);
+					q.maxLife = stageRnd(50, 90); q.size = stageRnd(2, 4);
+					q.col = Color(245, 225, 180); q.col2 = Color(190, 160, 110);
+					fx.parts.push_back(q);
+				}
+				for (int n = 0; n < 40; ++n)
+				{
+					Particle q; q.kind = P_STREAK;
+					const float a = stageRnd(3.5f, 5.9f), sp = stageRnd(6, 16);
+					q.pos = e.pos;
+					q.vel = Vector2(std::cos(a) * sp, std::sin(a) * sp);
+					q.gravity = 0.2f; q.drag = 0.93f; q.maxLife = stageRnd(18, 34); q.size = stageRnd(3, 7);
+					q.col = Color(255, 255, 230); q.col2 = e.col; q.additive = true;
+					fx.parts.push_back(q);
 				}
 				break;
 			}
@@ -3044,6 +3358,27 @@ namespace
 	const float WORD_RUN = 0.42f;
 }
 
+// the menu camera's timing (drawMenuBackground): each shot SHOT seconds, the next fading in over its last FADE
+static const float MENU_SHOT = 16.f, MENU_FADE = 3.f;
+
+float RenderManagerSDL::menuStadium() const
+{
+	if (!mMenuBgTried || !mMenuBg[0])
+		return -1.f;
+	const int pictures = mMenuBg[1] ? 2 : 1;
+	const float STEP = MENU_SHOT - MENU_FADE;
+	const float T = (SDL_GetTicks() - mMenuBgStart) / 1000.f;
+	const int k = (int)(T / STEP);
+	const float into = T - k * STEP;
+	const float now = mMenuBgStadium[k % pictures] ? 1.f : 0.f;
+	if (k > 0 && into < MENU_FADE)
+	{
+		const float f = into / MENU_FADE, w = f * f * (3 - 2 * f);
+		return (mMenuBgStadium[(k - 1) % pictures] ? 1.f : 0.f) * (1 - w) + now * w;
+	}
+	return now;
+}
+
 void RenderManagerSDL::drawMenuBackground()
 {
 	// the two wide beaches, one after the other: a slow camera over each (a pan across the beach, drifting
@@ -3063,6 +3398,7 @@ void RenderManagerSDL::drawMenuBackground()
 				SDL_Surface* s = loadSurface(names[second ? 1 - k : k]);
 				if (s->w == 1400 && s->h == 1050)
 					mMenuBg[k] = SDL_CreateTextureFromSurface(mRenderer, s);
+				mMenuBgStadium[k] = std::string(names[second ? 1 - k : k]).find("strand1") != std::string::npos;
 				SDL_FreeSurface(s);
 			}
 			catch (...)
@@ -3077,7 +3413,7 @@ void RenderManagerSDL::drawMenuBackground()
 		return;
 	}
 	const int pictures = mMenuBg[1] ? 2 : 1;
-	const float SHOT = 16.f, FADE = 3.f, STEP = SHOT - FADE;
+	const float SHOT = MENU_SHOT, FADE = MENU_FADE, STEP = SHOT - FADE;
 	const float T = (SDL_GetTicks() - mMenuBgStart) / 1000.f;
 	auto shot = [&](int k, float alpha) {
 		SDL_Texture* tex = mMenuBg[k % pictures];

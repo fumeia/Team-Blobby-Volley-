@@ -1,5 +1,6 @@
 __AUTHOR__ = "Blobby Volley 2 Developers"
 __TITLE__  = "BV2 Classic Rules"
+__DESCRIPTION__ = "Side out: only the serving side scores. Winning a rally on the other side's serve wins the serve back, no point."
 
 firstround = true
 lasthit = LEFT_PLAYER
@@ -19,10 +20,12 @@ function AmmountOfPoints(player)
 end
 
 function IsWinning(lscore, rscore) 
-	if lscore >= SCORE_TO_WIN and lscore >= rscore + 2 then
+	-- ahead by two (by one when one point wins)
+	local lead = math.min(2, SCORE_TO_WIN)
+	if lscore >= SCORE_TO_WIN and lscore >= rscore + lead then
 		return true
 	end
-	if rscore >= SCORE_TO_WIN and rscore >= lscore + 2 then
+	if rscore >= SCORE_TO_WIN and rscore >= lscore + lead then
 		return true
 	end
 	return false

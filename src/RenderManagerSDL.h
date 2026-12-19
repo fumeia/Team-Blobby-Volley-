@@ -50,6 +50,7 @@ class RenderManagerSDL : public RenderManager
 		void drawBlob(const Vector2& pos, const Color& col) override;
 		void drawParticle(const Vector2& pos, int player) override;
 		void drawGame(const DuelMatchState& gameState) override;
+		void setCourtEvents(const std::vector<CourtView::StageEvent>& events) override;
 
 	private:
 		struct DynamicColoredTexture
@@ -95,6 +96,7 @@ class RenderManagerSDL : public RenderManager
 		// Store color for caching
 		Color mBlobColor[MAX_PLAYERS];
 		std::vector<Vector2> mDashTrail[MAX_PLAYERS];   // dash trail of the classic game
+		std::vector<CourtView::StageEvent> mCourtEvents;   // the classic court's (setCourtEvents)
 
 		// Rendertarget to make windowmode resizeable
 		SDL_Texture* mRenderTarget = nullptr;
@@ -112,6 +114,7 @@ class RenderManagerSDL : public RenderManager
 		void blobIntro(int channel) override { mFx[channel].introAll = true; }
 	void drawTitle(Vector2 center) override;
 	void drawMenuBackground() override;
+	float menuStadium() const override;
 	void whiteIn(float hold, float fade) override { mWhiteStart = SDL_GetTicks(); mWhiteHold = hold; mWhiteFade = fade; }
 		void drawBigText(const std::string& text, Vector2 center, float height, Color col, float alpha, Color glowCol, float glow) override;
 	private:
@@ -172,6 +175,15 @@ class RenderManagerSDL : public RenderManager
 			float orbSpread[4] = {0, 0, 0, 0};
 			int orbPop[4] = {99, 99, 99, 99};
 			int smashLevel = 1;      // the last blitz smash's orbs: how big its effect and trail are
+			// hit-stop: the last power hit's direction and whether it was a blitz smash, the hit-stop last frame
+			Vector2 hitDir{0, -1};
+			bool hitSmash = false;
+			int lastHitstop = 0;
+			unsigned hitTick = 0;    // the tick a hit's effect set hitDir, hitSmash and impactBlob
+			// a blitz smash: its hit-stop's length (game frames, for the phases: impact frame, gathering), and the
+			// burst waiting for its release (the level, 0: none)
+			int hitTotal = 0;
+			int pendingBurst = 0;
 			float stageFlash[4] = {0, 0, 0, 0};
 			float lastCrack[4] = {2, 2, 2, 2};   // the stage: a koloss's last breath phase (a new breath: the floor gives)
 			// the stage: the cracks a koloss has made in the floor, growing with every heavy breath, staying
@@ -199,6 +211,9 @@ class RenderManagerSDL : public RenderManager
 		SDL_Texture* mGlow = nullptr;   // soft white dot, drawn tinted (added or blended)
 		SDL_Texture* glow();
 		void spawnPowerFx(FxChannel& fx, const CourtView& v);
+		void smashBurst(FxChannel& fx, const Vector2& ball, const Vector2& dir, int level);
+		void airHit(FxChannel& fx, const Vector2& pos, const Color& col, bool bright, float size);   // a mistake with the ball in the air
+		void stageEvents(FxChannel& fx, const CourtView& v);   // the view's events not handled yet: dust, bursts, slams
 		void spawnStageFx(FxChannel& fx, const CourtView& v);
 		void introStep(FxChannel& fx, const CourtView& v);
 		void drawStageBack(FxChannel& fx, const CourtView& v, int W, int H, int oy);
@@ -211,6 +226,8 @@ class RenderManagerSDL : public RenderManager
 		void drawRibbon(const std::vector<Vector2>& pts, float oy, float headW, const Color& col, float alpha, bool additive);
 		void drawBolt(const Vector2& from, const Vector2& to, const Color& col, int depth = 1);
 		void drawBlobCopy(SDL_Texture* t, const SDL_Rect& r, const Color& col, float alpha);
+		/// the same, leaning by angle degrees around feet (a point on the screen), as a tilted blob
+		void drawBlobCopy(SDL_Texture* t, const SDL_Rect& r, const Color& col, float alpha, float angle, const Vector2& feet);
 		static SDL_Rect powerBlobRect(const Vector2& pos, float sx, float sy);
 
 #if !BLOBBY_FEATURE_HAS_BACKBUTTON
@@ -225,6 +242,7 @@ class RenderManagerSDL : public RenderManager
 	std::vector<TitleEmber> mEmbers;
 	SDL_Texture* mTitleBg = nullptr;   // the band of elements behind the title
 	SDL_Texture* mMenuBg[2] = {nullptr, nullptr};   // the two wide beaches, for the menu
+	bool mMenuBgStadium[2] = {false, false};         // which of them is the stadium (strand1)
 	bool mMenuBgTried = false;
 	unsigned mMenuBgStart = 0, mMenuBgSeed = 0;
 	float mWindA = 0, mWindB = 0;      // how far its wind has flowed

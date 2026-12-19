@@ -2,6 +2,7 @@
 #define LOBBYSTATES_H_INCLUDED
 
 #include <vector>
+#include <map>
 #include <memory>
 #include "NetworkMessage.h"
 #include "PlayerIdentity.h"
@@ -54,6 +55,9 @@ class LobbySubstate
 	public:
 		virtual ~LobbySubstate();
 		virtual void step(IMGUI& imgui, const ServerStatusData& status) = 0;
+		/// it draws the whole screen for now (the rule list): the lobby around it is left out
+		virtual bool takesScreen() const { return false; }
+		bool exitPressed = false;   // the exit key this frame (set by the lobby)
 };
 
 class LobbyState : public State
@@ -89,8 +93,11 @@ class LobbyMainSubstate : public LobbySubstate
 public:
 	LobbyMainSubstate(std::shared_ptr<RakClient> client, unsigned speed, unsigned rules, unsigned score);
 	void step( IMGUI& imgui, const ServerStatusData& status ) override;
+	bool takesScreen() const override { return mRuleList; }
 private:
 	bool mBotOpened = false;
+	bool mRuleList = false;   // the rule list (the ? next to the rules) instead of the lobby
+	std::map<std::string, std::string> mRuleAbout;   // what a rule set does, by its title (looked up once)
 	std::shared_ptr<RakClient> mClient;
 
 	unsigned int mSelectedGame = 0;
@@ -103,7 +110,7 @@ private:
 	unsigned int mChosenPasswordPosition;
 	bool mChosenPasswordVisible;
 
-	std::vector<unsigned> mPossibleScores{2, 5, 10, 15, 20, 25, 40, 50};
+	std::vector<unsigned> mPossibleScores{1, 2, 5, 10, 15, 20, 25, 40, 50};
 };
 
 

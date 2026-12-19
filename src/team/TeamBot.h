@@ -5,6 +5,7 @@ waits, and when the team has no touch left the ball is played over the net.
 =============================================================================*/
 #pragma once
 
+#include "BotHandicap.h"
 #include "TeamMatch.h"
 
 namespace team
@@ -13,7 +14,8 @@ namespace team
 class Bot
 {
 public:
-	/// level 0 = strong ... 3 = weak, 4 = a beginner (reacts later and aims worse)
+	/// level 0 = strong ... 3 = weak, 4 = a beginner: the CPU strengths of the 1 vs 1 (state/BotLevels.h) from the top,
+	/// with the same human limits (BotHandicap.h: reacts late, misjudges the ball and its own place), and it aims worse
 	explicit Bot(int level = 1) : mLevel(level) {}
 	Input think(const Match& m, int slot);
 
@@ -22,6 +24,8 @@ private:
 	float landing(const State& s, float width, float y, int& steps) const;
 	int mLevel;
 	int mTick = 0;
+	BotHandicap mHandicap;
+	int mHandicapSlot = -1;     // the slot mHandicap was made for (each blob of a team errs on its own)
 	// a new aiming error for every ball contact, so rallies end (bigger for weaker bots)
 	int mFlightKey = -1;
 	float mErr = 0;

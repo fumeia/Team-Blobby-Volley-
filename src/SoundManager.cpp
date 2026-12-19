@@ -21,6 +21,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 /* header include */
 #include "SoundManager.h"
 
+#include <cmath>
+
 /* includes */
 #include <iostream>
 #include <cassert>
@@ -136,15 +138,75 @@ std::vector<Uint8> SoundManager::loadSound(const std::string& filename) const
 	}
 }
 
-bool SoundManager::playSound(const std::string& filename, float volume)
+bool SoundManager::playSound(const std::string& filename, float volume, float pan)
+{
+	return startSound(filename, volume, pan) != 0 || (mAudioDevice != 0 && mMute);
+}
+
+void SoundManager::fadeOut(unsigned id, float seconds)
+{
+	if (mAudioDevice == 0 || id == 0)
+		return;
+	const int frame = SDL_AUDIO_BITSIZE(mAudioSpec.format) / 8 * mAudioSpec.channels;
+	const int bytes = std::max(1, int(seconds * mAudioSpec.freq)) * frame;
+	SDL_LockAudioDevice(mAudioDevice);
+	for (auto& sound : mPlayingSound)
+		if (sound.id == id && sound.fadeTotal == 0)
+			sound.fadeTotal = sound.fadeLeft = bytes;
+	SDL_UnlockAudioDevice(mAudioDevice);
+}
+
+unsigned SoundManager::startSound(const std::string& filename, float volume, float pan)
+{
+	return start(filename, volume, pan, false, false);
+}
+
+unsigned SoundManager::startLoop(const std::string& filename, float gain, float pan)
+{
+	const unsigned id = start(filename, 1.f, pan, true, true);
+	setLoopVolume(id, gain);
+	return id;
+}
+
+unsigned SoundManager::playAmbient(const std::string& filename, float volume, float pan)
+{
+	return start(filename, volume, pan, false, true);
+}
+
+void SoundManager::setLoopVolume(unsigned id, float gain)
+{
+	if (mAudioDevice == 0 || id == 0)
+		return;
+	SDL_LockAudioDevice(mAudioDevice);
+	for (auto& sound : mPlayingSound)
+		if (sound.id == id)
+			sound.target = std::max(0.f, gain);
+	SDL_UnlockAudioDevice(mAudioDevice);
+}
+
+bool SoundManager::playing(unsigned id) const
+{
+	if (mAudioDevice == 0 || id == 0)
+		return false;
+	SDL_LockAudioDevice(mAudioDevice);
+	bool found = false;
+	for (const auto& sound : mPlayingSound)
+		if (sound.id == id && !(sound.fadeTotal > 0 && sound.fadeLeft <= 0))
+			found = true;
+	SDL_UnlockAudioDevice(mAudioDevice);
+	return found;
+}
+
+unsigned SoundManager::start(const std::string& filename, float volume, float pan, bool loop, bool ambient)
 {
 	if (mAudioDevice == 0)
-		return false;
+		return 0;
 
 	// everything is fine, so we return true,
 	// but we don't need to play the sound
 	if( mMute )
-		return true;
+		return 0;
+	unsigned id = 0;
 	try
 	{
 		auto cached_sound = mSoundCache.find(filename);
@@ -156,14 +218,22 @@ bool SoundManager::playSound(const std::string& filename, float volume)
 		const auto& buffer = cached_sound->second;
 		SDL_LockAudioDevice(mAudioDevice);
 		mPlayingSound.emplace_back(buffer.data(), buffer.size(), volume);
+		id = mPlayingSound.back().id = mNextId++;
+		mPlayingSound.back().pan = std::max(-1.f, std::min(1.f, pan));
+		mPlayingSound.back().loop = loop;
+		mPlayingSound.back().ambient = ambient;
+		if (loop)
+			mPlayingSound.back().gain = mPlayingSound.back().target = 0.f;   // glides in
+		if (mNextId == 0)
+			mNextId = 1;
 		SDL_UnlockAudioDevice(mAudioDevice);
 	}
 	catch (const FileLoadException& exception)
 	{
 		std::cerr << "Warning: " << exception.what() << std::endl;
-		return false;
+		return 0;
 	}
-	return true;
+	return id;
 }
 
 void SoundManager::playCallback(void* sound_mgr, Uint8* stream, int length)
@@ -173,13 +243,96 @@ void SoundManager::playCallback(void* sound_mgr, Uint8* stream, int length)
 
 void SoundManager::handleCallback(Uint8* stream, int length) {
 	SDL_memset(stream, 0, length);
-	int volume = int(SDL_MIX_MAXVOLUME * mVolume);
-
-	for (auto& sound : mPlayingSound)
+	const bool s16 = mAudioSpec.format == AUDIO_S16SYS && mAudioSpec.channels == 2;
+	if (!s16)
 	{
-		auto start = sound.getCurrentSample();
-		auto avail = sound.advance(length);
-		SDL_MixAudioFormat(stream, start, mAudioSpec.format, avail, int(volume * sound.volume));
+		// another format than asked for: SDL mixes, no stereo placing
+		int volume = int(SDL_MIX_MAXVOLUME * mVolume);
+		const int frame = SDL_AUDIO_BITSIZE(mAudioSpec.format) / 8 * mAudioSpec.channels;
+		for (auto& sound : mPlayingSound)
+		{
+			const float v = sound.volume * (sound.ambient ? mAmbience : 1.f) * (sound.loop ? sound.target : 1.f);
+			if (sound.fadeTotal == 0)
+			{
+				auto start = sound.getCurrentSample();
+				auto avail = sound.advance(length);
+				SDL_MixAudioFormat(stream, start, mAudioSpec.format, avail, int(volume * v));
+				if (sound.loop && sound.done())
+				{
+					sound.position = 0;
+					auto more = sound.advance(length - avail);
+					SDL_MixAudioFormat(stream + avail, sound.data, mAudioSpec.format, more, int(volume * v));
+				}
+				continue;
+			}
+			// fading out: mixed in small pieces, each a little quieter, then it is over
+			int off = 0;
+			while (off < length && !sound.done() && sound.fadeLeft > 0)
+			{
+				const int piece = std::min({64 * frame, length - off, sound.fadeLeft});
+				auto start = sound.getCurrentSample();
+				const int avail = sound.advance(piece);
+				if (avail <= 0)
+					break;
+				const float g = sound.fadeLeft / float(sound.fadeTotal);
+				SDL_MixAudioFormat(stream + off, start, mAudioSpec.format, avail, int(volume * sound.volume * g));
+				off += avail;
+				sound.fadeLeft -= avail;
+			}
+			if (sound.fadeLeft <= 0)
+				sound.position = sound.length;
+		}
+	}
+	else
+	{
+		// 16 bit stereo: each sound with its own gain for each ear (its pan: equal power, as loud wherever it is;
+		// the middle as before), a fade per sample; all summed, then clipped once
+		const int frames = length / 4;
+		mMix.assign(size_t(frames) * 2, 0.f);
+		for (auto& sound : mPlayingSound)
+		{
+			const float pan = mStereo ? sound.pan : 0.f;
+			const float a = (pan + 1) * 0.78539816f;   // 0 .. pi/2
+			const float gl = std::cos(a) * 1.41421356f, gr = std::sin(a) * 1.41421356f;
+			const float v = mVolume * sound.volume * (sound.ambient ? mAmbience : 1.f);
+			// a loop's gain glides to its target (a second from silence to full), linear over this buffer
+			const float g0 = sound.gain;
+			const float step = frames / float(mAudioSpec.freq) * 1.f;
+			sound.gain = sound.target > g0 ? std::min(sound.target, g0 + step) : std::max(sound.target, g0 - step);
+			const float dg = (sound.gain - g0) / std::max(1, frames);
+			// through the buffer; a loop starts again from its beginning when it runs out
+			int k0 = 0;
+			while (k0 < frames)
+			{
+				const Sint16* src = reinterpret_cast<const Sint16*>(sound.getCurrentSample()) - 2 * k0;
+				const int avail = sound.advance((frames - k0) * 4) / 4;
+				for (int k = k0; k < k0 + avail; ++k)
+				{
+					float g = v * (g0 + dg * k);
+					if (sound.fadeTotal > 0)
+					{
+						if (sound.fadeLeft <= 0)
+							break;
+						g *= sound.fadeLeft / float(sound.fadeTotal);
+						sound.fadeLeft -= 4;
+					}
+					mMix[2 * k] += src[2 * k] * g * gl;
+					mMix[2 * k + 1] += src[2 * k + 1] * g * gr;
+				}
+				k0 += avail;
+				if (sound.fadeTotal > 0 && sound.fadeLeft <= 0)
+				{
+					sound.position = sound.length;   // faded out: over
+					break;
+				}
+				if (!sound.loop || !sound.done() || sound.length == 0)
+					break;
+				sound.position = 0;
+			}
+		}
+		Sint16* out = reinterpret_cast<Sint16*>(stream);
+		for (int k = 0; k < frames * 2; ++k)
+			out[k] = (Sint16)std::max(-32768.f, std::min(32767.f, mMix[k]));
 	}
 	auto new_end = std::remove_if(begin(mPlayingSound), end(mPlayingSound), [](const Sound& sound) {
 		return sound.done();

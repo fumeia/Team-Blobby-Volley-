@@ -142,6 +142,10 @@ class DuelMatch : public ObjectCounter<DuelMatch>
 
 		std::shared_ptr<InputSource> mInputSources[MAX_PLAYERS];
 		PlayerInput mTransformedInput[MAX_PLAYERS];
+		// hit-stop: the input the physics used last, and the presses of jump, dash and power made in the hit-stop
+		// (kept for the first frame after it)
+		PlayerInput mUsedInput[MAX_PLAYERS];
+		PlayerInput mBufferedInput[MAX_PLAYERS];
 
 		PlayerIdentity mPlayers[MAX_PLAYERS];
 

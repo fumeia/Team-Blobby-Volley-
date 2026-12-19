@@ -155,8 +155,9 @@ void PhysicWorld::handleBlob(PlayerSide player, PlayerInput input, bool rally)
 	if (power == team::POWER_SPRINGER && hadAirJump && !mPower[player].airJump && !blobHitGround(player))
 		team::dashRecharge(mDash[player]);
 	// KOLOSS: a landing stomp bounces a low ball near it up
-	team::powerStomp(mPower[player], power, mBlobPosition[player], mBallPosition, mBallVelocity,
-		(mBallPosition.x < MatchSettings::net()) == (player == LEFT_PLAYER), rally);
+	if (team::powerStomp(mPower[player], power, mBlobPosition[player], mBallPosition, mBallVelocity,
+		(mBallPosition.x < MatchSettings::net()) == (player == LEFT_PLAYER), rally))
+		mHitstop = std::max(mHitstop, team::HITSTOP_LIFT);
 
 	if (input.up)
 	{
@@ -294,6 +295,9 @@ bool PhysicWorld::handleBlobbyBallCollision(PlayerSide player)
 	if (mRally && other.heavy)
 		mBallVelocity = team::heavyReceive(other, mPower[player], mBallVelocity, incoming);
 	mBallPosition += mBallVelocity;
+	// a power hit: the game stands still for a moment
+	if (mRally)
+		mHitstop = std::max(mHitstop, team::powerHitstop(mPower[player], power));
 
 	mCallback( MatchEvent{MatchEvent::BALL_HIT_BLOB, player, intensity} );
 
@@ -484,6 +488,7 @@ PhysicState PhysicWorld::getState() const
 	st.ballVelocity = mBallVelocity;
 	st.ballRotation = mBallRotation;
 	st.ballAngularVelocity = mBallAngularVelocity;
+	st.hitstop = mHitstop;
 	return st;
 }
 
@@ -505,6 +510,7 @@ void PhysicWorld::setState(const PhysicState& ps)
 	mBallVelocity = ps.ballVelocity;
 	mBallRotation = ps.ballRotation;
 	mBallAngularVelocity = ps.ballAngularVelocity;
+	mHitstop = ps.hitstop;
 }
 
 void PhysicWorld::setEventCallback( event_callback_fn cb )

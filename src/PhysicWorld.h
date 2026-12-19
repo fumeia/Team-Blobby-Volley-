@@ -67,6 +67,9 @@ class PhysicWorld : public ObjectCounter<PhysicWorld>
 
 		// gets the physic state
 		PhysicState getState() const;
+		/// hit-stop (team/Power.h powerHitstop): frames the game still stands still; holdStep: one of them
+		int hitstop() const { return mHitstop; }
+		void holdStep() { if (mHitstop > 0) --mHitstop; }
 
 		// sets a new physic state
 		void setState(const PhysicState& state);
@@ -99,6 +102,7 @@ class PhysicWorld : public ObjectCounter<PhysicWorld>
 
 		float mBallRotation;
 		float mBallAngularVelocity;
+		int mHitstop = 0;
 		float mBlobState[MAX_PLAYERS];
 		float mCurrentBlobbyAnimationSpeed[MAX_PLAYERS];
 		team::Dash mDash[MAX_PLAYERS];

@@ -24,6 +24,9 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "TextManager.h"
 #include "Global.h"
 #include "DuelMatchState.h"
+#include "state/Finale.h"
+#include "state/PowerSounds.h"
+#include "state/PointShow.h"
 
 #include <functional>
 #include <tuple>
@@ -72,6 +75,21 @@ protected:
 	/// this function draws the winning player screen
 	/// does not display any buttons because they depend on the game type
 	bool displayWinningPlayerScreen(PlayerSide winner);
+
+	/// nightly: the match is won, its finale (the touchdown of the winning point, the winner's stage), drawn in
+	/// place of presentGame and presentGameUI. mySide: this device's player's side (NO_PLAYER: none, or both);
+	/// cpu: that side is a bot. buttons, exit: as Finale::step (no buttons: only drawn, under a prompt). Returns the
+	/// button pressed, -1 none
+	int stepFinale(PlayerSide winner, PlayerSide mySide, const bool cpu[2], const std::vector<std::string>& buttons, bool exit);
+	Finale mFinale;
+	PowerSounds mPowerSounds;   // the characters' power moments (presentGame)
+	PointShow mPoints;          // a point made felt: its sound, the court's hit, the score flashing
+	// for the crowd (Ambience): the score last seen, who touched the ball last, its speed the frame before
+	int mCrowdScore[2] = {-1, -1};
+	int mCrowdLastSide = -1;
+	float mCrowdBallSpeed = 0;
+	/// a side played by a player on this device (its own power sounds: PowerSounds); none by default (a replay)
+	virtual bool ownSide(int side) const { (void)side; return false; }
 
 
 	/// calculates the default name for a replay file

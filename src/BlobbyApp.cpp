@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 =============================================================================*/
 /* header include */
 #include "BlobbyApp.h"
+#include "Ambience.h"
 #include "Updater.h"
 
 /* includes */
@@ -75,6 +76,7 @@ void BlobbyApp::step()
 
 	// perform a state step
 	mCurrentState->step_impl();
+	mAmbience->step();
 
 	if (back && mStateToSwitchTo == nullptr)
 	{
@@ -107,6 +109,9 @@ BlobbyApp::BlobbyApp(std::unique_ptr<State> initState, const IUserConfigReader& 
 
 	mSoundManager->setVolume(config.getFloat("global_volume"));
 	mSoundManager->setMute(config.getBool("mute"));
+	mSoundManager->setStereo(config.getBool("stereo_sound", true));
+	mSoundManager->setAmbience(config.getFloat("ambience_volume", 1.f));
+	mAmbience.reset(new Ambience(*mSoundManager));
 	/// \todo play sound is misleading. what we actually want to do is load the sound
 	mSoundManager->playSound(SoundManager::IMPACT, 0.0);
 	mSoundManager->playSound(SoundManager::WHISTLE, 0.0);
@@ -120,6 +125,11 @@ BlobbyApp::BlobbyApp(std::unique_ptr<State> initState, const IUserConfigReader& 
 SoundManager& BlobbyApp::getSoundManager() const
 {
 	return *mSoundManager;
+}
+
+Ambience& BlobbyApp::getAmbience() const
+{
+	return *mAmbience;
 }
 
 InputManager& BlobbyApp::getInputManager() const {
@@ -166,4 +176,5 @@ void BlobbyApp::setupRenderManager(const IUserConfigReader& config) {
 	std::string bg = std::string("backgrounds/") + config.getString("background");
 	if ( FileSystem::getSingleton().exists(bg) )
 		mRenderMgr->setBackground(bg);
+	mAmbience->setBackground(bg);
 }

@@ -33,6 +33,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "InputSource.h"
 #include "Vector.h"
 #include "IScriptableComponent.h"
+#include "team/BotHandicap.h"
 
 /// \class ScriptedInputSource
 /// \brief Bot controller
@@ -67,10 +68,6 @@ class ScriptedInputSource : public InputSource, public IScriptableComponent
 
 	private:
 
-		void setInputDelay(int delay);
-		void setBallError(int duration, float amount);
-		int getCurrentDifficulty() const;
-
 		unsigned int mStartTime;
 		unsigned int mWaitTime = WAITING_TIME;
 		int mLagFrames = 0;
@@ -83,21 +80,10 @@ class ScriptedInputSource : public InputSource, public IScriptableComponent
 		// Difficulty setting of the AI. Small values mean stronger AI
 		int mDifficulty;
 
-		// artificial reaction delay data
-		int mReactionTime = 0;
-		int mRoundStepCounter = 0;
-		int mOldOppTouches = 0;
-		int mOldOwnTouches = 0;
-		float mOldBallVx = 0;
+		// its human limits by difficulty: reacting late, misjudging the ball and its own place
+		team::BotHandicap mHandicap;
 
-		// artificial ball position error
-		Vector2 mBallPosError{0, 0};
-		Vector2 mBallVelError{0, 0};
-		int mBallPosErrorTimer = 0;
-
-		int mBlobPosError = 0;
-
-		std::default_random_engine mRandom;
+		std::default_random_engine mRandom;   // the dash attacks
 		// dash attacks (getNextInput): this visit of the ball gets one, and where the ball was in the last frame
 		bool mAttackThisBall = false;
 		bool mBallWasHere = false;

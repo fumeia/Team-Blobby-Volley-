@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "DuelMatch.h"
 #include "BlobbyApp.h"
 #include "SoundManager.h"
+#include "Ambience.h"
 #include "IMGUI.h"
 #include "Updater.h"
 #include "Blood.h"
@@ -64,19 +65,58 @@ void GameState::presentGame()
 		rmanager.setBlobColor(RIGHT_PLAYER, mMatch->getPlayer(RIGHT_PLAYER).getStaticColor());
 	}
 
+	Ambience& crowd = getApp().getAmbience();
+	crowd.inMatch();
 	auto events = mMatch->getEvents( );
+	// the ball came down (online the score may come apart from the event: then by its height)
+	bool ground = mMatch->getBallPosition().y > GROUND_PLANE_HEIGHT_MAX - BALL_RADIUS - 60;
 	for(const auto& e : events )
 	{
+		ground = ground || e.event == MatchEvent::BALL_HIT_GROUND;
 		if( e.event == MatchEvent::BALL_HIT_BLOB )
 		{
-			playSound(SoundManager::IMPACT, e.intensity + BALL_HIT_PLAYER_SOUND_VOLUME);
+			crowd.touch(mCrowdBallSpeed, mCrowdLastSide >= 0 && mCrowdLastSide != e.side);
+			mCrowdLastSide = e.side;
 			/// \todo save that position inside the event
 			Vector2 hitPos = mMatch->getBallPosition() + (mMatch->getBlobPosition(e.side) - mMatch->getBallPosition()).normalise().scale(31.5);
+			getApp().getSoundManager().playSound(SoundManager::IMPACT, e.intensity + BALL_HIT_PLAYER_SOUND_VOLUME,
+				SoundManager::panOf(hitPos.x, MatchSettings::courtWidth()));   // heard where it is hit
 			getApp().getRenderManager().getBlood().spillBlood(hitPos, e.intensity, e.side);
 		}
 
 		if( e.event == MatchEvent::PLAYER_ERROR )
 			playSound(SoundManager::WHISTLE, ROUND_START_SOUND_VOLUME);
+	}
+	// the crowd: a point cheered (the match won roared)
+	const int s0 = mMatch->getScore(LEFT_PLAYER), s1 = mMatch->getScore(RIGHT_PLAYER);
+	if (mCrowdScore[0] >= 0 && (s0 > mCrowdScore[0] || s1 > mCrowdScore[1]))
+	{
+		if (mMatch->winningPlayer() != NO_PLAYER)
+			crowd.win();
+		else
+		{
+			crowd.point();
+			// the point made felt: won or lost for the side played here (none: both or neither)
+			const int scorer = s1 > mCrowdScore[1] ? 1 : 0;
+			const int mine = ownSide(0) != ownSide(1) ? (ownSide(0) ? 0 : 1) : -1;
+			mPoints.point(getApp().getSoundManager(), scorer, mine, mMatch->getBallPosition(), ground, MatchSettings::courtWidth(),
+				mMatch->getPlayer((PlayerSide)scorer).getStaticColor());
+		}
+		mCrowdLastSide = -1;
+	}
+	mCrowdScore[0] = s0;
+	mCrowdScore[1] = s1;
+	mCrowdBallSpeed = mMatch->getBallVelocity().length();
+	// the characters' powers
+	const DuelMatchState st = displayState();
+	for (int i = 0; i < 2; ++i)
+	{
+		const team::PowerState ps = st.getBlobPower((PlayerSide)i);
+		const int p = MatchSettings::power(i);
+		const float hover = team::powerHover(ps, p, st.getBlobVelocity((PlayerSide)i).y,
+			st.getBlobPosition((PlayerSide)i).y < GROUND_PLANE_HEIGHT - 4);
+		mPowerSounds.step(i, ps, p, ownSide(i), hover,
+			SoundManager::panOf(st.getBlobPosition((PlayerSide)i).x, MatchSettings::courtWidth()), PowerSounds::of(getApp().getSoundManager(), getApp().getAmbience()));
 	}
 }
 
@@ -87,6 +127,11 @@ DuelMatchState GameState::displayState() const
 
 void GameState::presentGameUI()
 {
+	{
+		CourtView hits;   // a point's hit on the court (PointShow)
+		mPoints.into(hits);
+		getApp().getRenderManager().setCourtEvents(hits.events);
+	}
 	getApp().getRenderManager().drawGame(displayState());
 
 	auto& imgui = getIMGUI();
@@ -98,6 +143,11 @@ void GameState::presentGameUI()
 		const bool leftServes = mMatch->getServingPlayer() == LEFT_PLAYER;
 		const bool rightServes = mMatch->getServingPlayer() == RIGHT_PLAYER;
 		imgui.doOverlay(GEN_ID, Vector2(320, 4), Vector2(480, 50), Color(0, 0, 0), 0.45);
+		// a point: its side of the score flashes in the scorer's colour
+		if (mPoints.flash(0) > 0)
+			imgui.doOverlay(GEN_ID, Vector2(320, 4), Vector2(400, 50), mPoints.color(0), 0.75f * mPoints.flash(0));
+		if (mPoints.flash(1) > 0)
+			imgui.doOverlay(GEN_ID, Vector2(400, 4), Vector2(480, 50), mPoints.color(1), 0.75f * mPoints.flash(1));
 		snprintf(textBuffer, 8, "%d", mMatch->getScore(LEFT_PLAYER));
 		imgui.doText(GEN_ID, Vector2(388, 9), textBuffer, TF_ALIGN_RIGHT);
 		imgui.doText(GEN_ID, Vector2(400, 9), ":", TF_ALIGN_CENTER);
@@ -228,6 +278,38 @@ bool GameState::displayWinningPlayerScreen(PlayerSide winner)
 	imgui.doCursor();
 
 	return false;
+}
+
+int GameState::stepFinale(PlayerSide winner, PlayerSide mySide, const bool cpu[2], const std::vector<std::string>& buttons, bool exit)
+{
+	RenderManager& rm = getApp().getRenderManager();
+	// the crowd stays for the touchdown; the winners' stage its own (won or lost)
+	if (mFinale.started() && mFinale.onStage())
+		getApp().getAmbience().afterMatch(mFinale.won());
+	else
+		getApp().getAmbience().inMatch();
+	if (!mFinale.started())
+	{
+		std::vector<Finale::Player> players;
+		Color colors[2];
+		for (int i = 0; i < 2; ++i)
+		{
+			const PlayerIdentity& id = mMatch->getPlayer((PlayerSide)i);
+			colors[i] = id.getOscillating() ? rm.getOscillationColor() : id.getStaticColor();
+			Finale::Player p;
+			p.name = id.getName();
+			p.tag = i == mySide ? "YOU" : cpu[i] ? "CPU" : "";
+			p.color = colors[i];
+			p.power = MatchSettings::power(i);
+			p.side = i;
+			players.push_back(p);
+		}
+		const std::string headline = winner == mySide ? "YOU WIN" : players[winner].name + " WINS";
+		mFinale.start(Finale::classicView(mMatch->getState(), colors[0], colors[1]), mMatch->getBallVelocity(), players,
+			winner, mMatch->getScore(LEFT_PLAYER), mMatch->getScore(RIGHT_PLAYER), headline, mySide);
+	}
+	return mFinale.step(getIMGUI(), rm, buttons, exit, !buttons.empty() && getInputMgr().click(),
+		[this](const std::string& s, float v) { playSound(s, v); });
 }
 
 void GameState::setDefaultReplayName(const std::string& left, const std::string& right)

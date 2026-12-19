@@ -58,7 +58,7 @@ str = u8 length + bytes (at most 32)
 namespace team
 {
 
-const unsigned char PROTOCOL = 22;   // 22: koloss heavy only from spikes again (as in 14), a teammate's touch takes the weight off, the stomp's lift and the koloss's own next touch are normal balls; 21: springer's air jump is stronger (AIR_JUMP 0.85, was 0.7), gives the dash back and ends a running one, jump held after it hovers; blitz may smash the serve (armed before it), its smash builds up to three orbs by its touches (PowerState 7 bytes, team boost up to 1.8); 20: a stomp ends a running dash (it dives at once), its reach goes by the impact speed (PowerState stompSpeed); 19: a teammate's touch keeps the ball heavy, and power hits stack for the team (State boost, boostSlot); a touch goes on while the blob stays in contact (powerRecontact: a jump into the ball keeps a smash or a heavy receive); the stomp's lift is heavy, the koloss's own touch keeps a heavy ball; 18 (not used any more): no second touch off a wall; 17: rebalance: springer runs faster, air jump by jump again, swift hits; koloss heavy from any air hit on the run, the stomp reaches further from higher, blitz's smash back after 15 s or at the serve (PowerState 6 bytes); 16: each seat's colour in the room list (the room shows the blobs); 15: a ball off a wall or the net may be played again by the same blob (no double touch), a heavy receive is never a dead ball (HEAVY_KEEP); 14: koloss heavy only from spikes (flat or down, Power.h powerHeavy), and only for opponents; 13: koloss heavy hits and stomp, take a bot's seat in a running room (TM_TAKE), seat colors in TM_SEATS; 12: blob characters with powers (Power.h); 3: serve toss, dash; 4: dash scales with the court, spectators, chat; 5: team chat; 6: dash in 1 vs 1 (room flag); 7: dash hits are faster; 8: dash per side in every mode, fast dash hits a room flag; 9: dash modes (sideways, all ways), delay, last direction, down input; 10: dash cooldown once per ball; 11: dash hits go towards the dash, the serve too
+const unsigned char PROTOCOL = 26;   // 26: the serve toss is free for either blob of the serving team; 25: hit-stop: the game stands still for a few frames after a power hit (State hitstop: a blitz smash by its orbs, 4 to 13 frames; the presses in it kept for the frame after it, State buffered); a plain touch no longer carries a teammate's power hit (only a power hit stacks); 24: points to win 1 (the first point wins: a lead of one) and 2; 23: a teammate's touch keeps the ball heavy again (heavy and the team stack go over together, as in 19 to 21); 22: koloss heavy only from spikes again (as in 14), a teammate's touch takes the weight off, the stomp's lift and the koloss's own next touch are normal balls; 21: springer's air jump is stronger (AIR_JUMP 0.85, was 0.7), gives the dash back and ends a running one, jump held after it hovers; blitz may smash the serve (armed before it), its smash builds up to three orbs by its touches (PowerState 7 bytes, team boost up to 1.8); 20: a stomp ends a running dash (it dives at once), its reach goes by the impact speed (PowerState stompSpeed); 19: a teammate's touch keeps the ball heavy, and power hits stack for the team (State boost, boostSlot); a touch goes on while the blob stays in contact (powerRecontact: a jump into the ball keeps a smash or a heavy receive); the stomp's lift is heavy, the koloss's own touch keeps a heavy ball; 18 (not used any more): no second touch off a wall; 17: rebalance: springer runs faster, air jump by jump again, swift hits; koloss heavy from any air hit on the run, the stomp reaches further from higher, blitz's smash back after 15 s or at the serve (PowerState 6 bytes); 16: each seat's colour in the room list (the room shows the blobs); 15: a ball off a wall or the net may be played again by the same blob (no double touch), a heavy receive is never a dead ball (HEAVY_KEEP); 14: koloss heavy only from spikes (flat or down, Power.h powerHeavy), and only for opponents; 13: koloss heavy hits and stomp, take a bot's seat in a running room (TM_TAKE), seat colors in TM_SEATS; 12: blob characters with powers (Power.h); 3: serve toss, dash; 4: dash scales with the court, spectators, chat; 5: team chat; 6: dash in 1 vs 1 (room flag); 7: dash hits are faster; 8: dash per side in every mode, fast dash hits a room flag; 9: dash modes (sideways, all ways), delay, last direction, down input; 10: dash cooldown once per ball; 11: dash hits go towards the dash, the serve too
 const int CHAT_MAX = 60;           // characters in a chat message
 const int INPUT_REDUNDANCY = 12;   // inputs repeated in every TM_INPUT, so lost packets don't matter
 
@@ -159,6 +159,9 @@ inline void writeState(RakNet::BitStream& s, const State& st)
 	s.Write((unsigned char)st.squishGround);
 	s.Write((unsigned char)std::max(0, std::min(255, st.boost - 100)));
 	s.Write((char)st.boostSlot);
+	s.Write((unsigned char)std::max(0, std::min(255, st.hitstop)));
+	for (int i = 0; i < st.slots; ++i)
+		s.Write((unsigned char)st.buffered[i]);
 }
 
 /// sides are not sent (they never change); keep them from `st`
@@ -198,9 +201,13 @@ inline bool readState(RakNet::BitStream& s, State& st)
 	st.server[0] = s0; st.server[1] = s1;
 	st.winner = (signed char)win;
 	st.squishGround = sg;
-	unsigned char boost, boostSlot;
-	if (!s.Read(boost) || !s.Read(boostSlot))
+	unsigned char boost, boostSlot, hitstop;
+	if (!s.Read(boost) || !s.Read(boostSlot) || !s.Read(hitstop))
 		return false;
+	st.hitstop = hitstop;
+	for (int i = 0; i < n; ++i)
+		if (!s.Read(st.buffered[i]))
+			return false;
 	st.boost = 100 + boost;
 	st.boostSlot = (signed char)boostSlot;
 	if (st.boostSlot >= n) st.boostSlot = -1;

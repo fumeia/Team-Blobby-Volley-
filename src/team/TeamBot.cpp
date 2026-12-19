@@ -6,6 +6,7 @@
 
 #include "BotDash.h"
 #include "GameConstants.h"
+#include "state/BotLevels.h"
 
 namespace team
 {
@@ -23,7 +24,8 @@ float Bot::landing(const State& s, float width, float y, int& steps) const
 
 Input Bot::think(const Match& m, int slot)
 {
-	const State& s = m.state();
+	const State& real = m.state();
+	State s = real;                           // as the bot sees it
 	const float width = m.settings().width;
 	const float net = width / 2;
 	const Blob& me = s.blob[slot];
@@ -34,6 +36,23 @@ Input Bot::think(const Match& m, int slot)
 	mTick++;
 
 	auto onMySide = [&](float x) { return left ? x < net : x > net; };
+
+	// its human limits, by level
+	if (mHandicapSlot != slot)
+	{
+		mHandicapSlot = slot;
+		mHandicap = BotHandicap(botlevel::DELAY[std::max(0, std::min(botlevel::COUNT - 1, botlevel::COUNT - 1 - mLevel))], slot + 1);
+	}
+	const bool reacted = mHandicap.reacted(onMySide(real.ballPos.x));
+	if (reacted && real.running)   // the hanging ball of the serve is seen as it is: it must be hit
+	{
+		mHandicap.misjudge(s.ballPos, s.ballVel);
+		s.blob[slot].pos.x += dir * mHandicap.blobError();
+	}
+	if (reacted)
+		mHandicap.observe(real.running, real.servingSide == side, real.touches[1 - side], real.touches[side], real.ballVel.x);
+	else
+		return in;
 
 	// where would the ball meet a blob's head?
 	int steps = 0;
@@ -139,7 +158,9 @@ Input Bot::think(const Match& m, int slot)
 		float dx = std::fabs(me.pos.x - s.ballPos.x);
 		if (!s.running)
 		{
-			if (std::fabs(me.pos.x - target) < 6 && dx < 45 && (mTick % 20) < 2) in.up = true;   // serve: jump at the hanging ball
+			// serve: standing where it wanted to (no nearer than it walks, else it would wait there for ever), jump at
+			// the hanging ball
+			if (!in.left && !in.right && dx < 45 && (mTick % 20) < 2) in.up = true;
 		}
 		else if (attack && flatSpike)
 			in.up = onMySide(s.ballPos.x) && std::fabs(me.pos.x - target) < 30 && (stepsHigh < SPIKE_JUMP || me.pos.y < GROUND_PLANE_HEIGHT);
@@ -152,8 +173,8 @@ Input Bot::think(const Match& m, int slot)
 	const int p = m.settings().power[slot];
 	if (p != POWER_NONE)
 	{
-		const bool want = powerBot(me.power, p, me.pos, me.vel, me.pos.y >= GROUND_PLANE_HEIGHT, s.ballPos, s.ballVel,
-			onMySide(s.ballPos.x), s.running, left ? 1 : -1);
+		const bool want = powerBot(me.power, p, real.blob[slot].pos, me.vel, me.pos.y >= GROUND_PLANE_HEIGHT, real.ballPos,
+			real.ballVel, onMySide(real.ballPos.x), s.running, left ? 1 : -1);
 		// a springer's air jump is a press of jump
 		in.up = botJump(me.power, p, in.up, want, me.vel.y);
 		in.power = p != POWER_SPRINGER && want;
