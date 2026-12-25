@@ -51,7 +51,7 @@ const int BLOBBY_VERSION_MINOR = 106;
 
 const char AppTitle[] = "Blobby Volley 2.2";
 // community build: one build number for both release channels; the update file on the website lists the newest per channel
-const int BLOBBY_BUILD = 31;
+const int BLOBBY_BUILD = 32;
 const char STABLE_VERSION[] = "2.2.1";
 const char NIGHTLY_VERSION[] = "2.3";
 const int BASE_RESOLUTION_X = 800;
